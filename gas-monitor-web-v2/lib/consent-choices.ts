@@ -1,9 +1,10 @@
-import { useSyncExternalStore } from 'react';
-
 /**
  * The age declaration (required, NDPA s.31) and the unticked marketing box shown
  * under the Terms rows at sign-up. Mirrors the app's `lib/legal-consent.ts`.
  * In memory only: asked again on each sign-up attempt.
+ *
+ * No React import here: `lib/api.ts` reads `consentChoices()` and server pages import
+ * `lib/api.ts`. The hook lives in `lib/use-consent-choices.ts`.
  */
 let state = { adult: false, marketing: false, referral: '' };
 const listeners = new Set<() => void>();
@@ -24,13 +25,11 @@ export function consentChoices(): { confirmedAdult: boolean; marketingOptIn: boo
   return { confirmedAdult: state.adult, marketingOptIn: state.marketing, ...(code ? { referralCode: code } : {}) };
 }
 
-export function useConsentChoices() {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => state,
-    () => state
-  );
+export function subscribeConsentChoices(cb: () => void) {
+  listeners.add(cb);
+  return () => {
+    listeners.delete(cb);
+  };
 }
+
+export const getConsentState = () => state;

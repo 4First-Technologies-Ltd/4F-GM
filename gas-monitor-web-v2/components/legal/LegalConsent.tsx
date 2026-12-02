@@ -5,7 +5,8 @@ import { CheckCircle2, FileText } from "lucide-react";
 import { Button } from "@/components/motion/button/base";
 import { PRIVACY, TERMS, type LegalDoc } from "@/lib/legal";
 import { LegalReader } from "./LegalReader";
-import { setAdultConfirmed, setMarketingOptIn, useConsentChoices } from "@/lib/consent-choices";
+import { setAdultConfirmed, setMarketingOptIn } from "@/lib/consent-choices";
+import { useConsentChoices } from "@/lib/use-consent-choices";
 
 type DocKey = "terms" | "privacy";
 
