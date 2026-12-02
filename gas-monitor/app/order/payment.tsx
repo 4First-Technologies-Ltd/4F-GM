@@ -8,6 +8,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ordersApi } from '@/lib/api';
+import { clearCart } from '@/lib/cart';
+import { servicesApi } from '@/lib/services';
 
 const C = {
   bg: '#EDF7ED',
@@ -34,12 +36,18 @@ export default function PaymentScreen() {
     orderId,
     amount,
     supplierName,
+    cart,
+    kind,
   } = useLocalSearchParams<{
     authorizationUrl: string;
     reference: string;
     orderId: string;
     amount: string;
     supplierName: string;
+    /** "1" when this order is the cart's: the cart is emptied once it is paid. */
+    cart?: string;
+    /** "service" for a service call-out fee: `orderId` is then the booking id (lib/services.ts). */
+    kind?: string;
   }>();
 
   const [phase, setPhase] = useState<Phase>('loading');
@@ -52,7 +60,14 @@ export default function PaymentScreen() {
     setPhase('verifying');
 
     try {
+      if (kind === 'service') {
+        const v = await servicesApi.verify(reference);
+        if (v.state === 'failed') throw new Error('The payment did not go through. You have not been charged for it.');
+        router.replace({ pathname: '/order/service-request/[id]', params: { id: orderId } } as never);
+        return;
+      }
       const verified = await ordersApi.verify(reference);
+      if (cart === '1') clearCart();
       router.replace({
         pathname: '/order/payment-success',
         params: { orderId, reference, amount, supplierName, pin: verified.deliveryPin ?? '' },

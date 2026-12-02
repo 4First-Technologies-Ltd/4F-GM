@@ -12,6 +12,8 @@ import { track, trackScreen } from '@/lib/analytics';
 import { UpdateGate } from '@/components/update-gate';
 import { PushRegistrar } from '@/components/push-registrar';
 import { onSessionExpired } from '@/lib/api';
+import { LocationProvider } from '@/lib/location';
+import { LocationPrompt } from '@/components/location-prompt';
 
 /** Screens a signed-out user can be on: a session ending there needs no redirect. */
 const SIGNED_OUT_SCREENS = ['splash', 'onboarding', 'sign-in', 'sign-up', 'vendor-sign-up', 'rider-sign-up', 'company-sign-up', 'verify-email', 'forgot-password', 'legal'];
@@ -56,6 +58,7 @@ function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
+    <LocationProvider>
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <Stack>
         <Stack.Screen name="splash" options={{ headerShown: false, animation: 'none' }} />
@@ -67,6 +70,8 @@ function RootLayout() {
         <Stack.Screen name="notifications" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="monitors" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="profile" options={{ headerShown: false, animation: 'slide_from_right' }} />
+        <Stack.Screen name="privacy" options={{ headerShown: false, animation: 'slide_from_right' }} />
+        <Stack.Screen name="invite" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="analytics"options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="verify-email" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="forgot-password" options={{ headerShown: false, animation: 'slide_from_right' }} />
@@ -85,9 +90,12 @@ function RootLayout() {
         <Stack.Screen name="modal" options={{ presentation: 'modal', title: 'Modal' }} />
       </Stack>
       <UpdateGate />
+      {/* First open: ask for location so suppliers can be shown nearest first. */}
+      <LocationPrompt />
       <PushRegistrar />
       <StatusBar style="auto" />
     </ThemeProvider>
+    </LocationProvider>
   );
 }
 

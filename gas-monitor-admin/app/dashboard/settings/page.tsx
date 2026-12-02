@@ -8,6 +8,7 @@ import { Can, usePermission } from '@/admin/permissions/use-permission';
 import { ROLE_GRANTS, ROLE_LABEL, type AdminRole } from '@/admin/permissions/permissions';
 import type { PlatformSettings } from '@/admin/modules/types';
 import { formatNaira } from '@/admin/primitives/format';
+import { BillingSettings } from './billing-settings';
 
 /**
  * Settings — real, backed by the PlatformSettings singleton.
@@ -45,7 +46,10 @@ const DISPATCH_FIELDS = [
   { key: 'dispatchCancelAfterMin', label: 'Suggest cancelling after (min)', help: 'Then it suggests cancelling the order and refunding the customer.', min: 1, step: 1 },
   { key: 'dispatchRadiusKm', label: 'Alert radius (km)', help: 'Riders further than this from the pickup are not alerted or suggested.', min: 0.5, step: 0.5 },
   { key: 'dispatchVendorStallMin', label: 'Flag vendors who have not accepted after (min)', help: 'A paid order the vendor has not accepted gets a follow-up suggestion.', min: 1, step: 1 },
-  { key: 'dispatchDeliveryStallMin', label: 'Flag deliveries still out after (min)', help: 'An order picked up this long ago and not delivered gets a follow-up suggestion.', min: 5, step: 5 }
+  { key: 'dispatchDeliveryStallMin', label: 'Flag deliveries still out after (min)', help: 'An order picked up this long ago and not delivered gets a follow-up suggestion.', min: 5, step: 5 },
+  { key: 'vendorReminderAfterMin', label: 'Remind the vendor after (min)', help: 'Minutes after payment with no accept: a push and in-app reminder to the owner and branch managers. 0 = off.', min: 0, step: 1 },
+  { key: 'vendorUrgentAfterMin', label: 'Urgent alert to the vendor after (min)', help: 'Then an urgent push, an email to the owner, and WhatsApp or SMS when those are set up. 0 = off.', min: 0, step: 1 },
+  { key: 'vendorAutoCancelAfterMin', label: 'Cancel unaccepted orders after (min)', help: 'Then the order is cancelled and a refund ticket opened, so the customer is not left waiting. 0 = never.', min: 0, step: 5 }
 ] as const;
 type DispatchKey = (typeof DISPATCH_FIELDS)[number]['key'] | 'platformPickupAddress';
 
@@ -101,7 +105,10 @@ export default function SettingsPage() {
           dispatchCancelAfterMin: r.settings.dispatchCancelAfterMin,
           dispatchRadiusKm: r.settings.dispatchRadiusKm,
           dispatchVendorStallMin: r.settings.dispatchVendorStallMin,
-          dispatchDeliveryStallMin: r.settings.dispatchDeliveryStallMin
+          dispatchDeliveryStallMin: r.settings.dispatchDeliveryStallMin,
+          vendorReminderAfterMin: r.settings.vendorReminderAfterMin,
+          vendorUrgentAfterMin: r.settings.vendorUrgentAfterMin,
+          vendorAutoCancelAfterMin: r.settings.vendorAutoCancelAfterMin
         });
       })
       .catch((e) => setError(e instanceof Error ? e : new Error(String(e))));
@@ -359,6 +366,8 @@ export default function SettingsPage() {
               </div>
             )}
           </section>
+
+          <BillingSettings canEdit={canEdit} />
 
           <section className="adm-card adm-card-pad">
             <h2 className="adm-section-title">Dispatch</h2>

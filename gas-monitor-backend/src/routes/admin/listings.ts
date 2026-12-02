@@ -35,9 +35,15 @@ router.get(
     if (typeof vendorId === 'string' && vendorId) {
       where.vendorId = vendorId;
     }
+    // GAS or ACCESSORY (lib/accessories.ts).
+    if (req.query.kind === 'GAS' || req.query.kind === 'ACCESSORY') {
+      where.kind = req.query.kind;
+    }
     if (query.q) {
       where.OR = [
         { customName: { contains: query.q, mode: 'insensitive' } },
+        { title: { contains: query.q, mode: 'insensitive' } },
+        { brand: { contains: query.q, mode: 'insensitive' } },
         { otherSizes: { contains: query.q, mode: 'insensitive' } },
         { vendor: { businessName: { contains: query.q, mode: 'insensitive' } } }
       ];

@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, KeyboardAvoidingView, Alert, ActivityIndicator,
+  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, KeyboardAvoidingView, Alert, ActivityIndicator, Platform,
 } from 'react-native';
 import { router } from 'expo-router';
-import { authApi } from '@/lib/api';
+import { authApi, type ApiUser } from '@/lib/api';
+import { getSavedUser } from '@/lib/storage';
+import { needsProviderReauth, providerReauth, SignInCancelled } from '@/lib/socialAuth';
 
 const C = {
   card: '#FFFFFF',
@@ -24,16 +26,25 @@ export function DeleteAccountLink({ businessAccount = false }: { businessAccount
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  // An account made with Google or Apple has no password: it confirms by signing in again.
+  const [user, setUser] = useState<ApiUser | null>(null);
+  useEffect(() => {
+    if (open) getSavedUser<ApiUser>().then(setUser).catch(() => {});
+  }, [open]);
+  const viaProvider = needsProviderReauth(user);
+  const providerName = user?.signInMethods?.apple && Platform.OS === 'ios' ? 'Apple' : 'Google';
 
   async function confirm() {
-    if (!password) return;
+    if (!viaProvider && !password) return;
     setBusy(true);
     try {
-      await authApi.deleteAccount(password);
+      const proof = viaProvider && user ? await providerReauth(user) : { password };
+      await authApi.deleteAccount(proof);
       setOpen(false);
       Alert.alert('Account deleted', 'Your account and personal details have been removed.');
       router.replace('/sign-in');
     } catch (err: any) {
+      if (err instanceof SignInCancelled) return;
       Alert.alert('Could not delete account', err?.message ?? 'Please try again.');
     } finally {
       setBusy(false);
@@ -56,24 +67,30 @@ export function DeleteAccountLink({ businessAccount = false }: { businessAccount
                 ? 'This removes your personal details, documents, bank details, photos and sessions, and takes your listings off the marketplace. Past orders and payout records are kept as anonymous financial records. This cannot be undone.'
                 : 'This removes your personal details, saved addresses and sessions. Past orders are kept as anonymous financial records. This cannot be undone.'}
             </Text>
-            <Text style={s.label}>Enter your password to confirm</Text>
-            <TextInput
-              style={s.input}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              placeholder="Password"
-              placeholderTextColor={C.muted + '99'}
-            />
+            {viaProvider ? (
+              <Text style={s.label}>You signed up with {providerName}. Tap Delete, then sign in with {providerName} to confirm.</Text>
+            ) : (
+              <>
+                <Text style={s.label}>Enter your password to confirm</Text>
+                <TextInput
+                  style={s.input}
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  placeholder="Password"
+                  placeholderTextColor={C.muted + '99'}
+                />
+              </>
+            )}
             <View style={s.actions}>
               <TouchableOpacity style={s.cancel} onPress={() => setOpen(false)} activeOpacity={0.7}>
                 <Text style={s.cancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[s.delete, (!password || busy) && { opacity: 0.5 }]}
+                style={[s.delete, ((!viaProvider && !password) || busy) && { opacity: 0.5 }]}
                 onPress={confirm}
-                disabled={!password || busy}
+                disabled={(!viaProvider && !password) || busy}
                 activeOpacity={0.85}
               >
                 {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.deleteText}>Delete</Text>}

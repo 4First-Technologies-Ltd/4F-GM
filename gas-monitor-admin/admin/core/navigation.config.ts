@@ -134,6 +134,9 @@ export const NAVIGATION: NavSection[] = [
         permission: 'payouts.read',
         badge: { key: 'payoutIssues', tone: 'error' }
       },
+      { label: 'Subscriptions', route: '/dashboard/subscriptions', icon: IconWallet, permission: 'subscriptions.read' },
+      { label: 'Services', route: '/dashboard/services', icon: IconChecklist, permission: 'services.read' },
+      { label: 'Merchandising', route: '/dashboard/merchandising', icon: IconTag, permission: 'growth.read' },
       { label: 'Error logs', route: '/dashboard/error-logs', icon: IconBug, permission: 'errors.read' },
       { label: 'Bug reports', route: '/dashboard/bugs', icon: IconChecklist, permission: 'bugs.read' }
     ]
@@ -149,8 +152,13 @@ export const NAVIGATION: NavSection[] = [
         badge: { key: 'followUps', tone: 'warning' }
       },
       { label: 'Tasks', route: '/dashboard/tasks', icon: IconChecklist, permission: 'crm.read' },
+      { label: 'Lead finder', route: '/dashboard/lead-finder', icon: IconTarget, permission: 'crm.read' },
+      { label: 'Lead broadcasts', route: '/dashboard/lead-broadcasts', icon: IconMegaphone, permission: 'crm.read' },
       { label: 'Marketing', route: '/dashboard/marketing', icon: IconMegaphone, permission: 'marketing.read' },
       { label: 'Broadcasts', route: '/dashboard/broadcasts', icon: IconBell, permission: 'broadcasts.read' },
+      { label: 'Promo codes', route: '/dashboard/promos', icon: IconTag, permission: 'growth.read' },
+      { label: 'Reviews', route: '/dashboard/reviews', icon: IconChecklist, permission: 'growth.read' },
+      { label: 'Referrals', route: '/dashboard/referrals', icon: IconShare, permission: 'growth.read' },
       { label: 'Waitlist', route: '/dashboard/waitlist', icon: IconClipboardList, permission: 'waitlist.read' }
     ]
   },

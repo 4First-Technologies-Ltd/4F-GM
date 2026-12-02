@@ -1,4 +1,5 @@
 import { randomInt } from 'crypto';
+import { deductStockSafe, restoreStockSafe } from './accessories';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { OrderStatus, Prisma } from '@prisma/client';
@@ -80,7 +81,7 @@ export async function notifyUsers(userIds: string[], title: string, body: string
 }
 
 /** The vendor owner and the active managers of the order's branch. */
-async function vendorPeople(order: { vendorId: string | null; branchId: string | null }): Promise<string[]> {
+export async function vendorPeople(order: { vendorId: string | null; branchId: string | null }): Promise<string[]> {
   if (!order.vendorId) return [];
   const [vendor, staff] = await Promise.all([
     prisma.vendorProfile.findUnique({ where: { id: order.vendorId }, select: { userId: true } }),
@@ -90,6 +91,10 @@ async function vendorPeople(order: { vendorId: string | null; branchId: string |
   ]);
   return [vendor?.userId, ...staff.map((s) => s.userId)].filter((x): x is string => !!x);
 }
+
+/** "12.5 kg × 2": a single item as before; a cart order stores its lines summary with quantity 1. */
+export const itemsText = (o: { cylinderSize: string; quantity: number }) =>
+  o.quantity > 1 ? `${o.cylinderSize} × ${o.quantity}` : o.cylinderSize.includes(' × ') ? o.cylinderSize : `${o.cylinderSize} × 1`;
 
 /**
  * Runs once, right after an order moves PENDING → CONFIRMED (only the caller
@@ -114,6 +119,9 @@ export async function afterOrderPaid(orderId: string): Promise<void> {
     });
     if (!order) return;
 
+    // Accessory orders take their quantity off stock now that they are paid.
+    deductStockSafe(orderId);
+
     let pin = order.deliveryPin;
     if (!pin) {
       pin = newDeliveryPin();
@@ -135,7 +143,7 @@ export async function afterOrderPaid(orderId: string): Promise<void> {
       name: order.consumer.name,
       pin,
       orderRef: ref,
-      item: `${order.supplierName ?? 'Gas'} · ${order.cylinderSize} × ${order.quantity}`
+      item: `${order.supplierName ?? 'Gas'} · ${itemsText(order)}`
     });
     await notifyUsers(
       [order.consumer.id],
@@ -144,7 +152,7 @@ export async function afterOrderPaid(orderId: string): Promise<void> {
       orderId
     );
     if (order.vendorId) {
-      await notifyUsers(await vendorPeople(order), 'New order to accept', `Order ${ref}: ${order.cylinderSize} × ${order.quantity}. Accept it so a rider can pick it up.`, orderId);
+      await notifyUsers(await vendorPeople(order), 'New order to accept', `Order ${ref}: ${itemsText(order)}. Accept it so a rider can pick it up.`, orderId);
     }
   } catch (err) {
     console.error('[dispatch] after-payment step failed', { orderId, err });
@@ -272,7 +280,7 @@ export async function assignRiderAsAdmin(
 export async function cancelPaidOrder(
   orderId: string,
   scope: Prisma.OrderWhereInput,
-  opts: { by: 'vendor' | 'branch manager' | 'admin'; reason?: string; from?: OrderStatus[] }
+  opts: { by: 'vendor' | 'branch manager' | 'admin' | 'system'; reason?: string; from?: OrderStatus[] }
 ): Promise<DispatchResult> {
   const from = opts.from ?? ['CONFIRMED', 'ACCEPTED'];
   const { count } = await prisma.order.updateMany({
@@ -287,13 +295,20 @@ export async function cancelPaidOrder(
   }))!;
   const ref = shortId(order.id);
   const reason = opts.reason?.trim().slice(0, 300);
+  // Accessory stock taken on payment goes back on the shelf.
+  restoreStockSafe(orderId);
+  // A free delivery used on a refunded order goes back to the customer.
+  if (order.freeDeliveryUsed) {
+    await prisma.user.update({ where: { id: order.consumerId }, data: { freeDeliveryCredits: { increment: 1 } } }).catch(() => {});
+  }
   const who = opts.by === 'admin' ? '4FG' : (order.supplierName ?? 'The vendor');
+  const byLabel = opts.by === 'system' ? '4FG (supplier did not respond)' : opts.by;
 
   try {
     await createTicket({
-      subject: `Refund needed: order ${ref} cancelled by ${opts.by}`,
+      subject: `Refund needed: order ${ref} cancelled by ${byLabel}`,
       message: [
-        `Order ${order.id} (₦${order.totalAmount.toLocaleString('en-NG')}, paid via ${order.paymentProvider}, ref ${order.paystackRef ?? 'n/a'}) was cancelled by the ${opts.by} after payment.`,
+        `Order ${order.id} (₦${order.totalAmount.toLocaleString('en-NG')}, paid via ${order.paymentProvider}, ref ${order.paystackRef ?? 'n/a'}) was cancelled by ${opts.by === 'system' ? '4FG because the supplier did not accept it in time' : `the ${opts.by}`} after payment.`,
         reason ? `Reason given: ${reason}` : 'No reason was given.',
         order.vendorSettledByGateway
           ? `The gateway already paid the vendor ₦${(order.vendorSplitAmount ?? 0).toLocaleString('en-NG')} at checkout: recover it from the vendor as part of the refund.`

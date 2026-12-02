@@ -8,17 +8,20 @@ import { formatNaira } from '@/lib/format';
 import {
   SAFETY_TIPS,
   SAVING_TIPS,
-  dealsOf,
+  GAS_TYPE_NAME,
+  bestPricesOf,
   loadSeen,
   newestOf,
   saveSeen,
   storySignature,
+  type BestPrice,
+  type ListingGasType,
   type StoryId
 } from '@/lib/home-content';
 import { Sheet } from './Sheet';
 
 const STORIES: { id: StoryId; label: string; icon: ComponentType<{ className?: string }>; title: string }[] = [
-  { id: 'deals', label: 'Deals', icon: Tag, title: 'Best prices right now' },
+  { id: 'deals', label: 'Best Prices', icon: Tag, title: 'Best prices right now' },
   { id: 'safety', label: 'Safety', icon: ShieldCheck, title: 'Gas safety' },
   { id: 'tips', label: 'Tips', icon: Lightbulb, title: 'Make your gas last' },
   { id: 'rewards', label: 'Rewards', icon: Star, title: 'Rewards' },
@@ -63,7 +66,7 @@ export function HomeStories({ listings }: { listings: PublicListing[] | null }) 
                 type="button"
                 onClick={() => openStory(st.id)}
                 aria-label={`${st.label}${fresh ? ', new' : ''}`}
-                className={`flex w-[60px] flex-col items-center gap-1.5 rounded-xl ${FOCUS}`}
+                className={`flex w-[66px] flex-col items-center gap-1.5 rounded-xl ${FOCUS}`}
               >
                 <span
                   className={`flex h-14 w-14 items-center justify-center rounded-full border-2 bg-card ${
@@ -72,7 +75,7 @@ export function HomeStories({ listings }: { listings: PublicListing[] | null }) 
                 >
                   <Icon className="h-[22px] w-[22px]" />
                 </span>
-                <span className={`text-[11px] font-semibold ${fresh ? 'text-foreground' : 'text-muted-foreground'}`}>
+                <span className={`whitespace-nowrap text-[11px] font-semibold ${fresh ? 'text-foreground' : 'text-muted-foreground'}`}>
                   {st.label}
                 </span>
               </button>
@@ -85,12 +88,7 @@ export function HomeStories({ listings }: { listings: PublicListing[] | null }) 
         <Sheet title={story.title} onClose={() => setOpen(null)}>
           <div className="max-h-[60dvh] overflow-y-auto">
             {open === 'deals' && (
-              <Listings
-                items={dealsOf(listings ?? [])}
-                empty="No deals right now. Check back soon."
-                note={(l) => `${formatNaira(l.pricePerKg)} / kg`}
-                onGo={() => setOpen(null)}
-              />
+              <BestPrices items={bestPricesOf(listings ?? [])} onGo={() => setOpen(null)} />
             )}
             {open === 'new' && (
               <Listings
@@ -151,6 +149,45 @@ function Listings({
           </Link>
         </li>
       ))}
+    </ul>
+  );
+}
+
+/** The marketplace's `?gas=` filter value for each gas type; "Other" has no filter there. */
+const MARKETPLACE_GAS: Record<ListingGasType, string | null> = {
+  COOKING: 'cooking',
+  MEDICAL: 'medical',
+  INDUSTRIAL: 'industrial',
+  BULK: 'bulk',
+  OTHER: null
+};
+
+/** Lowest price per gas type. No supplier names: "Order now" opens the marketplace for that gas. */
+function BestPrices({ items, onGo }: { items: BestPrice[]; onGo: () => void }) {
+  if (items.length === 0) {
+    return <p className="my-6 text-center text-sm text-muted-foreground">No prices to show right now. Check back soon.</p>;
+  }
+  return (
+    <ul className="space-y-2.5">
+      {items.map((b) => {
+        const gas = MARKETPLACE_GAS[b.gasType];
+        return (
+          <li key={b.gasType} className="flex items-center gap-3 rounded-2xl border border-border bg-muted/30 p-3">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-bold text-foreground">{GAS_TYPE_NAME[b.gasType]}</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">From {formatNaira(b.pricePerKg)} / kg</span>
+            </span>
+            <Link
+              href={gas ? `/marketplace?gas=${gas}` : '/marketplace'}
+              onClick={onGo}
+              aria-label={`Order ${GAS_TYPE_NAME[b.gasType]} now`}
+              className={`whitespace-nowrap rounded-xl bg-primary px-4 py-2 text-[13px] font-bold text-primary-foreground ${FOCUS}`}
+            >
+              Order now
+            </Link>
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -20,8 +20,40 @@ export const MONITOR_LISTING_ID = 'l9';
 
 export type GasType = 'cooking' | 'medical' | 'industrial' | 'bulk';
 
+/** What an accessory is, as the backend's AccessoryCategory. */
+export type AccessoryCategory = 'CYLINDER' | 'REGULATOR' | 'HOSE' | 'BURNER' | 'COOKER' | 'VALVE' | 'SAFETY' | 'OTHER';
+
+export const ACCESSORY_CATEGORY_LABEL: Record<AccessoryCategory, string> = {
+  CYLINDER: 'Cylinders',
+  REGULATOR: 'Regulators',
+  HOSE: 'Hoses and pipes',
+  BURNER: 'Burners and stoves',
+  COOKER: 'Cookers',
+  VALVE: 'Valves and fittings',
+  SAFETY: 'Safety',
+  OTHER: 'Other'
+};
+
+/** The size label sent for an accessory order: it has no sizes, the server prices it per unit. */
+export const ACCESSORY_SIZE = 'Each';
+
 export interface Listing {
   id: string;
+  /** Vendor listings: GAS (per kg) or ACCESSORY (fixed price). Platform listings omit it. */
+  kind?: 'GAS' | 'ACCESSORY';
+  /** Accessories only. */
+  accessoryCategory?: AccessoryCategory;
+  brand?: string;
+  /** Units left when the vendor counts stock; undefined = not counted. */
+  stockQty?: number;
+  /** Key facts for the product page. */
+  specs?: { label: string; value: string }[];
+  /** False when the vendor marked it out of stock (or counted stock ran out). */
+  inStock?: boolean;
+  /** An accessory's own product rating (visible reviews). */
+  productRating?: { average: number; count: number };
+  /** When the vendor listed it, for "Newest". */
+  createdAt?: string;
   vendor: string;
   initials: string;
   color: string;
@@ -36,6 +68,8 @@ export interface Listing {
   /** Approximate coordinates, used to place the pin on the location map. */
   lat?: number;
   lng?: number;
+  /** Km from the visitor, when the feed was asked with their location (vendor listings only). */
+  distanceKm?: number;
   image?: string;
   /** Seller brand logo (transparent background). Initials are shown without one. */
   logo?: string;
@@ -56,8 +90,14 @@ export interface Listing {
   contact?: { phone: string; email?: string };
   rating: number;
   reviews: number;
+  /** Marketplace vendor listings: the supplier, for its reviews. */
+  vendorId?: string;
+  /** The branch it is sold from: a cart holds one branch's items (lib/cart.ts). */
+  branchId?: string;
   isOpen: boolean;
   hours: string;
+  /** The selling branch's opening hours, Mon first (vendor listings that set them). */
+  weekHours?: { day: string; hours: string }[];
   featured?: boolean;
   deliveryToday?: boolean;
   verified?: boolean;

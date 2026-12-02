@@ -1,6 +1,7 @@
 import { getAccessToken, getRefreshToken, saveSession, clearSession } from './storage';
 import type { VendorPlan } from './plans';
 import { LEGAL_VERSION } from './legal';
+import { consentChoices } from './consent-choices';
 import type { PublicListing } from './marketplace';
 
 export type { VendorPlan };
@@ -30,6 +31,66 @@ export type GasType = 'COOKING' | 'MEDICAL' | 'INDUSTRIAL' | 'BULK' | 'OTHER';
 
 export type UnitPreference = 'KG' | 'LBS';
 
+/** What a business sells. Anyone selling gas pays commission; others pay a subscription. */
+export type BusinessType = 'GAS' | 'ACCESSORIES' | 'SERVICES';
+export type BillingModel = 'COMMISSION' | 'SUBSCRIPTION';
+export type SubscriptionStatus = 'TRIALING' | 'ACTIVE' | 'PAST_DUE' | 'CANCELLED' | 'EXPIRED';
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  description: string;
+  /** Whole naira per interval. */
+  price: number;
+  interval: 'MONTHLY' | 'YEARLY';
+  maxListings: number | null;
+  maxBranches: number;
+  featured: boolean;
+  isActive: boolean;
+}
+
+export interface SubscriptionInvoice {
+  id: string;
+  amount: number;
+  reference: string;
+  kind: 'CHECKOUT' | 'RENEWAL';
+  status: 'PAID' | 'FAILED';
+  periodStart: string | null;
+  periodEnd: string | null;
+  paidAt: string | null;
+  failureReason: string | null;
+  createdAt: string;
+  plan: { name: string };
+}
+
+export interface BillingView {
+  billingModel: BillingModel;
+  businessTypes: BusinessType[];
+  /** True when billing is not what is keeping the business's listings hidden. */
+  billingOk: boolean;
+  trialDays: number;
+  graceDays: number;
+  trialAvailable: boolean;
+  plans: SubscriptionPlan[];
+  subscription: {
+    status: SubscriptionStatus;
+    currentPeriodStart: string;
+    currentPeriodEnd: string;
+    accessUntil: string;
+    trialUsed: boolean;
+    cancelAtPeriodEnd: boolean;
+    pastDueSince: string | null;
+    cardLast4: string | null;
+    cardBrand: string | null;
+    cardExpiry: string | null;
+    hasCard: boolean;
+    live: boolean;
+    plan: SubscriptionPlan;
+    pendingPlan: SubscriptionPlan | null;
+  } | null;
+  invoices: SubscriptionInvoice[];
+}
+
 /** One experience an account holds or could register for. */
 export interface RoleInfo {
   role: UserRole;
@@ -53,14 +114,36 @@ export interface ApiUser {
   vendorStatus?: VendorStatus;
   /** True for a vendor who has not yet supplied the RC number admins need to approve them. */
   vendorRcNumberMissing?: boolean;
+  /** What the business sells and how it pays 4FG. Absent from older API builds. */
+  vendorBusinessTypes?: BusinessType[];
+  vendorBillingModel?: BillingModel;
+  /** False for a subscription business whose listings are hidden until it starts a trial or pays. */
+  vendorBillingOk?: boolean;
+  vendorSubscriptionStatus?: SubscriptionStatus;
   riderStatus?: RiderStatus;
   companyStatus?: CompanyStatus;
   pushEnabled: boolean;
   emailNotifEnabled: boolean;
   smsAlertsEnabled: boolean;
   unitPreference: UnitPreference;
+  /** Promotional email consent (NDPA). */
+  marketingOptIn?: boolean;
+  /** Product-usage analytics consent. */
+  analyticsOptIn?: boolean;
+  /** Free deliveries earned through referrals. */
+  freeDeliveryCredits?: number;
+  /** Set once the phone number was confirmed by an SMS code. */
+  phoneVerifiedAt?: string | null;
+  /** How this account can sign in. `password: false` = created with Google/Apple, no password yet. */
+  signInMethods?: { password: boolean; google: boolean; apple: boolean };
   createdAt: string;
 }
+
+/**
+ * Proof the owner is present, for deleting the account or changing the bank account:
+ * a password, or for Google/Apple-only accounts a fresh token from that provider.
+ */
+export type ReauthProof = { password?: string; googleIdToken?: string; appleIdentityToken?: string };
 
 export interface UpdateProfilePayload {
   name?: string;
@@ -71,17 +154,45 @@ export interface UpdateProfilePayload {
   emailNotifEnabled?: boolean;
   smsAlertsEnabled?: boolean;
   unitPreference?: UnitPreference;
+  marketingOptIn?: boolean;
+  analyticsOptIn?: boolean;
+}
+
+/** One line of an order (cart orders have several; older orders none). */
+export interface OrderItemLine {
+  id: string;
+  listingId: string | null;
+  kind: 'GAS' | 'ACCESSORY';
+  label: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
 }
 
 export interface Order {
   id: string;
+  /** Null for platform (4FG Monitor) orders, which have no supplier to rate. */
+  vendorId?: string | null;
   supplierName?: string;
   cylinderSize: string;
   quantity: number;
+  /** The listing bought (the first line of a cart). Null for platform orders. */
+  listingId?: string | null;
+  /** Cart lines (customer and vendor reads). Empty or absent on orders from before carts. */
+  items?: OrderItemLine[];
+  /** The customer's ratings of accessories in this order. */
+  productReviews?: { listingId: string; rating: number; comment: string | null; createdAt: string }[];
   totalAmount: number;
   deliveryAddress: string;
   status: OrderStatus;
   paystackRef?: string;
+  /** Gateway status; "expired_unpaid" on an order cancelled because payment never completed. */
+  paystackStatus?: string | null;
+  /** Promo and/or free delivery taken off `totalAmount`. */
+  discountAmount?: number;
+  freeDeliveryUsed?: boolean;
+  /** The customer's rating, once they rated the delivered order (their own orders only). */
+  review?: OrderReview | null;
   /** Only on the customer's own orders: they give it to the rider at the door. */
   deliveryPin?: string | null;
   riderId?: string | null;
@@ -269,7 +380,7 @@ export const authApi = {
     return request<RegisterResult>('/api/auth/register', {
       method: 'POST',
       // Callers must have collected explicit consent (sign-up gates on LegalConsent).
-      body: JSON.stringify({ name, email, password, role, acceptedTerms: true, legalVersion: LEGAL_VERSION })
+      body: JSON.stringify({ name, email, password, role, acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices() })
     });
   },
 
@@ -323,6 +434,28 @@ export const authApi = {
     return data;
   },
 
+  /** Which sign-in buttons to show: the server hides providers it cannot verify. */
+  async socialConfig(): Promise<{ google: boolean; apple: boolean }> {
+    return request('/api/auth/social/config');
+  },
+
+  /**
+   * Google / Apple sign-in. A new account needs the Terms: without `acceptedTerms` the
+   * server answers code `TERMS_REQUIRED`, and the caller asks and sends the same token again.
+   */
+  async socialSignIn(
+    provider: 'google' | 'apple',
+    payload: { idToken: string } | { identityToken: string; authorizationCode?: string; fullName?: string },
+    acceptedTerms = false
+  ): Promise<AuthResponse & { isNewAccount: boolean }> {
+    const data = await request<AuthResponse & { isNewAccount: boolean }>(`/api/auth/${provider}`, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, ...(acceptedTerms ? { acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices() } : {}) })
+    });
+    saveSession(data.accessToken, data.refreshToken, data.user);
+    return data;
+  },
+
   async logout(): Promise<void> {
     const refreshToken = getRefreshToken();
     try {
@@ -355,8 +488,9 @@ export const authApi = {
    * orders or deliveries are in flight, and for vendors with unpaid earnings
    * (`CONTACT_SUPPORT`); its message is meant to be shown as-is.
    */
-  async deleteAccount(password: string): Promise<void> {
-    await request('/api/auth/me', { method: 'DELETE', auth: true, body: JSON.stringify({ password }) });
+  async deleteAccount(proof: string | ReauthProof): Promise<void> {
+    const body = typeof proof === 'string' ? { password: proof } : proof;
+    await request('/api/auth/me', { method: 'DELETE', auth: true, body: JSON.stringify(body) });
     clearSession();
   },
 
@@ -369,6 +503,28 @@ export const authApi = {
     const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
     if (!put.ok) throw new Error('Photo upload failed. Please try again.');
     return { key, publicUrl };
+  },
+
+  /** Text a 6-digit code to this number (needs SMS on the server). */
+  async sendPhoneCode(phone: string): Promise<{ phone: string; expiresInSeconds: number }> {
+    return request('/api/auth/me/phone/send', { method: 'POST', auth: true, body: JSON.stringify({ phone }) });
+  },
+
+  /** Check the code; the number becomes the account's verified phone. */
+  async verifyPhone(code: string): Promise<ApiUser> {
+    const data = await request<{ user: ApiUser }>('/api/auth/me/phone/verify', { method: 'POST', auth: true, body: JSON.stringify({ code }) });
+    return data.user;
+  },
+
+  /** This account's referral code, free deliveries waiting, and how many friends joined. */
+  async referral(): Promise<ReferralInfo> {
+    return request<ReferralInfo>('/api/auth/me/referral', { auth: true });
+  },
+
+  /** "Download my data" (NDPA access request): everything held about this account. */
+  async exportMyData(): Promise<Blob> {
+    const data = await request<unknown>('/api/auth/me/data', { auth: true });
+    return new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   },
 
   async updateProfile(payload: UpdateProfilePayload): Promise<ApiUser> {
@@ -407,14 +563,84 @@ export interface InitializeOrderPayload {
   product?: 'MONITOR';
   supplierName?: string;
   totalAmount?: number;
-  cylinderSize: string;
-  quantity: number;
+  /** A single item: these two. A cart sends `items` instead. */
+  cylinderSize?: string;
+  quantity?: number;
+  /** A cart: several listings from ONE supplier branch, one delivery (lib/cart.ts). */
+  items?: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number }[];
   deliveryAddress: string;
   /** With cylinderSize "Loose" (and quantity 1): exactly one of these. */
   looseKg?: number;
   looseAmount?: number;
   /** The gateway the customer chose from `ordersApi.paymentProviders()`; omitted = the server default. */
   paymentProvider?: string;
+  /** A promo code; the server checks it and works out the discount (signed-in checkout only). */
+  promoCode?: string;
+  /** Use one referral free-delivery credit (signed-in checkout only). */
+  useFreeDelivery?: boolean;
+}
+
+/** What checkout will charge (POST /api/orders/quote). `promoError` explains a code that does not apply. */
+export interface OrderQuote {
+  subtotal: number;
+  deliveryFee: number;
+  promoDiscount: number;
+  freeDelivery: boolean;
+  discountAmount: number;
+  totalAmount: number;
+  freeDeliveryCredits: number;
+  promoError: string | null;
+}
+
+export interface OrderReview {
+  vendorRating: number;
+  riderRating?: number | null;
+  comment?: string | null;
+  createdAt: string;
+}
+
+export interface RatingSummary {
+  average: number;
+  count: number;
+}
+
+export interface PublicReview {
+  id: string;
+  vendorRating: number;
+  comment: string | null;
+  createdAt: string;
+  reviewer: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  senderRole: 'CUSTOMER' | 'RIDER';
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface ChatThread {
+  open: boolean;
+  messages: ChatMessage[];
+}
+
+/** Where the rider is, during the customer's own delivery only. */
+export interface OrderTracking {
+  live: boolean;
+  status: OrderStatus;
+  rider?: { name: string; vehicleType: string | null };
+  position?: { lat: number; lng: number; at: string } | null;
+  kmFromPickup?: number | null;
+}
+
+export interface ReferralInfo {
+  code: string;
+  freeDeliveryCredits: number;
+  invited: number;
+  rewarded: number;
+  shareUrl: string;
+  shareText: string;
 }
 
 export interface InitializeOrderResult {
@@ -439,6 +665,48 @@ export interface PaymentVerifyResult {
 }
 
 export const ordersApi = {
+  /** The price with a promo code / free delivery, before paying. */
+  async quote(payload: Omit<InitializeOrderPayload, 'deliveryAddress'>): Promise<OrderQuote> {
+    return request<OrderQuote>('/api/orders/quote', { method: 'POST', auth: true, body: JSON.stringify(payload) });
+  },
+
+  async messages(orderId: string): Promise<ChatThread> {
+    return request<ChatThread>(`/api/orders/${orderId}/messages`, { auth: true });
+  },
+
+  async sendMessage(orderId: string, body: string): Promise<ChatMessage> {
+    const data = await request<{ message: ChatMessage }>(`/api/orders/${orderId}/messages`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ body })
+    });
+    return data.message;
+  },
+
+  async tracking(orderId: string): Promise<OrderTracking> {
+    return request<OrderTracking>(`/api/orders/${orderId}/tracking`, { auth: true });
+  },
+
+  /** Rate a delivered order: the supplier (required) and the rider (optional). */
+  /** Rate the accessories of a delivered order, once each (backend lib/productReviews.ts). */
+  async rateProducts(orderId: string, ratings: { listingId: string; rating: number; comment?: string }[]): Promise<number> {
+    const data = await request<{ saved: number }>(`/api/orders/${orderId}/product-reviews`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ ratings })
+    });
+    return data.saved;
+  },
+
+  async review(orderId: string, input: { vendorRating: number; riderRating?: number; comment?: string }): Promise<OrderReview> {
+    const data = await request<{ review: OrderReview }>(`/api/orders/${orderId}/review`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(input)
+    });
+    return data.review;
+  },
+
   /** Gateways enabled for checkout. Show a picker only when there is more than one. */
   async paymentProviders(): Promise<{ default: string; providers: PaymentProviderOption[] }> {
     return request('/api/orders/payment-providers');
@@ -482,6 +750,10 @@ export const ordersApi = {
 
 // ── Vendor API ────────────────────────────────────────────────────────────────
 
+export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+/** Lagos-time weekly hours. A day set to null is closed; a day left out is open all day. */
+export type OpeningHours = Partial<Record<DayKey, { open: string; close: string } | null>>;
+
 export interface Branch {
   id: string;
   name: string;
@@ -496,6 +768,9 @@ export interface Branch {
   /** Set when an admin suspended the branch; the vendor cannot undo it. */
   suspendedAt?: string | null;
   suspendedReason?: string | null;
+  openingHours?: OpeningHours | null;
+  /** The "pause orders" switch: false = customers cannot order from this branch right now. */
+  acceptingOrders?: boolean;
 }
 
 export type BranchInput = {
@@ -506,6 +781,8 @@ export type BranchInput = {
   phone: string;
   lat?: number;
   lng?: number;
+  /** Null clears the hours (open all day). */
+  openingHours?: OpeningHours | null;
 };
 
 /** What the accept-invite page shows before the manager commits. */
@@ -528,10 +805,26 @@ export interface StaffMember {
   user?: { name: string } | null;
 }
 
+export type AccessoryCategory = 'CYLINDER' | 'REGULATOR' | 'HOSE' | 'BURNER' | 'COOKER' | 'VALVE' | 'SAFETY' | 'OTHER';
+
 export interface GasListing {
   id: string;
+  /** GAS (per kg) or ACCESSORY (fixed price). Older backends omit it: gas. */
+  kind?: 'GAS' | 'ACCESSORY';
   branchId?: string | null;
   gasType: GasType;
+  /** ── Accessories ── */
+  title?: string | null;
+  accessoryCategory?: AccessoryCategory | null;
+  brand?: string | null;
+  price?: number | null;
+  /** Units in stock; null = not counted. */
+  stockQty?: number | null;
+  description?: string | null;
+  specs?: { label: string; value: string }[] | null;
+  /** Extra photos after imageUrl. Set through imageKeys. */
+  imageUrls?: string[];
+  imageKeys?: string[];
   customName?: string;
   pricePerKg: number;
   cylinderSizes: string[];
@@ -609,6 +902,8 @@ export interface CreateVendorProfilePayload {
   phone: string;
   rcNumber: string;
   plan: VendorPlan;
+  /** What the business sells; decides commission vs subscription. Omitted = gas. */
+  businessTypes?: BusinessType[];
   lat?: number;
   lng?: number;
   /** Extra branches besides the main one, which is seeded from the business address. */
@@ -629,6 +924,21 @@ export interface ListingPayload {
   imageKey?: string | null;
 }
 
+export interface AccessoryPayload {
+  branchId?: string;
+  title: string;
+  accessoryCategory: AccessoryCategory;
+  brand?: string;
+  price: number;
+  /** null = do not count stock. */
+  stockQty?: number | null;
+  description?: string;
+  inStock?: boolean;
+  imageKey?: string | null;
+  imageKeys?: string[];
+  specs?: { label: string; value: string }[];
+}
+
 export type VendorEarningStatus = 'AVAILABLE' | 'IN_PAYOUT' | 'PAID' | 'SETTLED';
 
 export interface VendorEarningRow {
@@ -640,7 +950,9 @@ export interface VendorEarningRow {
   netAmount: number;
   status: VendorEarningStatus;
   createdAt: string;
-  order: { cylinderSize: string; quantity: number };
+  order: { cylinderSize: string; quantity: number } | null;
+  /** Set instead of order for a service call-out fee. */
+  serviceRequest?: { id: string; service: { title: string } } | null;
 }
 
 export interface VendorEarningsResponse {
@@ -650,6 +962,11 @@ export interface VendorEarningsResponse {
 }
 
 export const vendorApi = {
+  /** What customers said about this business: the average and the latest reviews. */
+  async reviews(): Promise<{ rating: RatingSummary; reviews: (PublicReview & { orderId: string })[] }> {
+    return request('/api/vendor/reviews', { auth: true });
+  },
+
   /** What delivered orders paid the vendor after commission, and how each reaches them. */
   async earnings(): Promise<VendorEarningsResponse> {
     return request<VendorEarningsResponse>('/api/vendor/earnings', { auth: true });
@@ -734,6 +1051,15 @@ export const vendorApi = {
     return data.branch;
   },
 
+  async setBranchAccepting(id: string, acceptingOrders: boolean): Promise<Branch> {
+    const data = await request<{ branch: Branch }>(`/api/vendor/branches/${id}`, {
+      method: 'PATCH',
+      auth: true,
+      body: JSON.stringify({ acceptingOrders })
+    });
+    return data.branch;
+  },
+
   async branchAction(id: string, action: 'make-main' | 'deactivate' | 'reactivate'): Promise<Branch> {
     const data = await request<{ branch: Branch }>(`/api/vendor/branches/${id}/${action}`, {
       method: 'POST',
@@ -763,6 +1089,25 @@ export const vendorApi = {
   async createListing(payload: ListingPayload): Promise<GasListing> {
     const data = await request<{ listing: GasListing }>('/api/vendor/listings', {
       method: 'POST',
+      auth: true,
+      body: JSON.stringify(payload)
+    });
+    return data.listing;
+  },
+
+  /** An accessory: fixed price, optional stock, gallery and details (backend lib/accessories.ts). */
+  async createAccessory(payload: AccessoryPayload): Promise<GasListing> {
+    const data = await request<{ listing: GasListing }>('/api/vendor/listings', {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ ...payload, kind: 'ACCESSORY' })
+    });
+    return data.listing;
+  },
+
+  async updateAccessory(id: string, payload: Partial<AccessoryPayload>): Promise<GasListing> {
+    const data = await request<{ listing: GasListing }>(`/api/vendor/listings/${id}`, {
+      method: 'PATCH',
       auth: true,
       body: JSON.stringify(payload)
     });
@@ -840,6 +1185,38 @@ export interface PayoutAccount {
   updatedAt: string;
 }
 
+/** The signed-in business's own subscription (accessory and service businesses). */
+/** The signed-in request helper (token refresh, error codes), for API clients kept in other files (lib/services.ts). */
+export const apiRequest = request;
+
+export const billingApi = {
+  get(): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing', { auth: true });
+  },
+  startTrial(planId: string): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing/trial', { method: 'POST', auth: true, body: JSON.stringify({ planId }) });
+  },
+  /** Opens a Paystack checkout; Paystack returns the browser to /dashboard/billing?reference=… */
+  checkout(planId?: string): Promise<{ reference: string; authorizationUrl: string; amount: number; plan: string }> {
+    return request('/api/vendor/billing/checkout', { method: 'POST', auth: true, body: JSON.stringify({ planId, platform: 'web' }) });
+  },
+  verify(reference: string): Promise<{ state: 'paid' | 'pending' | 'failed'; billing: BillingView }> {
+    return request('/api/vendor/billing/verify', { method: 'POST', auth: true, body: JSON.stringify({ reference }) });
+  },
+  changePlan(planId: string): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing/plan', { method: 'POST', auth: true, body: JSON.stringify({ planId }) });
+  },
+  cancel(): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing/cancel', { method: 'POST', auth: true });
+  },
+  resume(): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing/resume', { method: 'POST', auth: true });
+  },
+  removeCard(): Promise<BillingView> {
+    return request<BillingView>('/api/vendor/billing/remove-card', { method: 'POST', auth: true });
+  }
+};
+
 export const bankApi = {
   async banks(): Promise<BankOption[]> {
     const data = await request<{ banks: BankOption[] }>('/api/bank/banks', { auth: true });
@@ -851,8 +1228,8 @@ export const bankApi = {
     return data.account;
   },
 
-  /** The account name is resolved by the bank; the password confirms it is really the owner. */
-  async saveAccount(payload: { bankCode: string; accountNumber: string; password: string }): Promise<PayoutAccount> {
+  /** The account name is resolved by the bank; the password (or a fresh Google/Apple sign-in) confirms it is the owner. */
+  async saveAccount(payload: { bankCode: string; accountNumber: string } & ReauthProof): Promise<PayoutAccount> {
     const data = await request<{ account: PayoutAccount }>('/api/bank/account', {
       method: 'PUT',
       auth: true,
@@ -878,6 +1255,19 @@ export interface RiderEarningsResponse {
 }
 
 export const riderApi = {
+  async messages(orderId: string): Promise<ChatThread> {
+    return request<ChatThread>(`/api/rider/orders/${orderId}/messages`, { auth: true });
+  },
+
+  async sendMessage(orderId: string, body: string): Promise<ChatMessage> {
+    const data = await request<{ message: ChatMessage }>(`/api/rider/orders/${orderId}/messages`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify({ body })
+    });
+    return data.message;
+  },
+
   /** The rider's share of each delivered order's delivery fee. */
   async earnings(): Promise<RiderEarningsResponse> {
     return request<RiderEarningsResponse>('/api/rider/earnings', { auth: true });
@@ -981,6 +1371,8 @@ export interface StaffBranch {
   phone: string;
   isActive: boolean;
   suspendedAt?: string | null;
+  acceptingOrders?: boolean;
+  openingHours?: OpeningHours | null;
   vendor: { businessName: string };
 }
 
@@ -1017,6 +1409,15 @@ export const staffApi = {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
     const data = await request<{ listings: GasListing[] }>(`/api/staff/listings${qs}`, { auth: true });
     return data.listings;
+  },
+
+  /** Pause or resume orders for a branch the manager runs. */
+  async setAccepting(branchId: string, acceptingOrders: boolean): Promise<void> {
+    await request(`/api/staff/branches/${branchId}/accepting`, {
+      method: 'PATCH',
+      auth: true,
+      body: JSON.stringify({ acceptingOrders })
+    });
   },
 
   async setStock(id: string, inStock: boolean): Promise<GasListing> {
@@ -1180,6 +1581,26 @@ export const cylinderApi = {
 /** A saved marketplace listing, in the public marketplace shape plus when it was saved. */
 export type SavedListingRow = PublicListing & { savedAt: string };
 
+export type ListingAlertKind = 'BACK_IN_STOCK' | 'PRICE_DROP';
+
+/** Back-in-stock and price-drop alerts on marketplace listings (backend lib/listingAlerts.ts). */
+export const alertsApi = {
+  async list(): Promise<{ id: string; kind: ListingAlertKind; priceAtSubscribe: number; createdAt: string; notifiedAt: string | null; listingId: string; listing: unknown }[]> {
+    const data = await request<{ alerts: never[] }>('/api/alerts', { auth: true });
+    return data.alerts;
+  },
+  async forListing(listingId: string): Promise<ListingAlertKind[]> {
+    const data = await request<{ kinds: ListingAlertKind[] }>(`/api/alerts/listing/${listingId}`, { auth: true });
+    return data.kinds;
+  },
+  async add(listingId: string, kind: ListingAlertKind): Promise<void> {
+    await request(`/api/alerts/${listingId}`, { method: 'PUT', auth: true, body: JSON.stringify({ kind }) });
+  },
+  async remove(listingId: string, kind: ListingAlertKind): Promise<void> {
+    await request(`/api/alerts/${listingId}/${kind}`, { method: 'DELETE', auth: true });
+  }
+};
+
 export const savedApi = {
   /** Ids only, to show "saved" on a listing without loading the whole list. */
   async ids(): Promise<string[]> {
@@ -1225,7 +1646,7 @@ export interface AppNotification {
   body: string;
   /** Where clicking it leads: REFILL or MONITOR (the device id is in `refId`). Null for plain messages. */
   /** ORDER = an order update for the signed-in user (refId = order id). */
-  kind?: 'REFILL' | 'MONITOR' | 'ORDER' | null;
+  kind?: 'REFILL' | 'MONITOR' | 'ORDER' | 'LISTING' | 'BILLING' | 'SERVICE' | null;
   refId?: string | null;
   readAt: string | null;
   createdAt: string;

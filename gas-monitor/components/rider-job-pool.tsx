@@ -5,6 +5,7 @@ import * as Location from 'expo-location';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ApiRequestError, riderApi, type RiderJobsResponse } from '@/lib/api';
 import { fmtNaira } from '@/lib/riderOrders';
+import { orderLabel } from '@/lib/orderLabel';
 
 const C = {
   card: '#FFFFFF',
@@ -28,7 +29,7 @@ const POLL_MS = 20_000;
 const LOCATION_EVERY_MS = 3 * 60_000;
 
 /** Best effort: the pool works without a location, it just can't show distances or send nearby alerts. */
-async function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
+export async function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
   try {
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') return undefined;
@@ -192,7 +193,7 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
               </View>
               <View style={s.jobFooter}>
                 <Text style={s.muted}>
-                  {job.quantity} × {job.cylinderSize}
+                  {orderLabel(job)}
                   {job.distanceKm != null ? ` · ${job.distanceKm} km to pickup` : ''} · {waited(job.waitingSince)}
                 </Text>
                 <TouchableOpacity

@@ -70,7 +70,7 @@ async function vendorRecipient(
  */
 export async function planVendorSplit(
   gateway: PaymentGateway,
-  order: { totalAmount: number; deliveryFee: number; vendorId: string | null }
+  order: { totalAmount: number; deliveryFee: number; vendorId: string | null; discountAmount?: number }
 ): Promise<VendorSplitPlan | null> {
   if (!splitSettlementEnabled() || !gateway.capabilities.split || !order.vendorId || order.deliveryFee <= 0) {
     return null;
@@ -81,7 +81,9 @@ export async function planVendorSplit(
   });
   if (!vendor) return null;
 
-  const vendorAmount = vendorShare(order.totalAmount, order.deliveryFee, PLANS[vendor.plan].commissionPercent);
+  // 4FG pays for any discount, so the vendor's share is worked out on the full price. If that
+  // leaves too little of this payment for the platform, the vendor is paid later instead.
+  const vendorAmount = vendorShare(order.totalAmount + (order.discountAmount ?? 0), order.deliveryFee, PLANS[vendor.plan].commissionPercent);
   if (vendorAmount <= 0 || vendorAmount >= order.totalAmount) return null;
 
   let recipientCode: string | null;

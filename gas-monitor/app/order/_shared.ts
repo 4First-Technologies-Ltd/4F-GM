@@ -42,6 +42,26 @@ export const STATUS_CONTENT: Record<OrderStatus, { icon: string; headline: strin
   },
 };
 
+/** Cancelled by the server because payment was never completed (backend lib/orderPayment.ts). */
+const isExpiredUnpaid = (o: Pick<ConsumerOrder, 'status' | 'paystackStatus'>) =>
+  o.status === 'CANCELLED' && o.paystackStatus === 'expired_unpaid';
+
+export function statusMetaFor(o: Pick<ConsumerOrder, 'status' | 'paystackStatus'>) {
+  const meta = STATUS_META[o.status];
+  return isExpiredUnpaid(o) ? { ...meta, label: 'Payment not completed' } : meta;
+}
+
+export function statusContentFor(o: Pick<ConsumerOrder, 'status' | 'paystackStatus'>) {
+  if (isExpiredUnpaid(o)) {
+    return {
+      icon: 'xmark.circle.fill',
+      headline: 'Payment Not Completed',
+      sub: 'Payment for this order was not completed, so it was cancelled. You were not charged. If you did pay, it will update here on its own.',
+    };
+  }
+  return STATUS_CONTENT[o.status];
+}
+
 /** Forward steps shown on the timeline, in the order an order moves through them. */
 export const TIMELINE_STEPS: { status: OrderStatus; label: string }[] = [
   { status: 'PENDING', label: 'Order placed' },

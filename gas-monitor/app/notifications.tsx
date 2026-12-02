@@ -68,6 +68,15 @@ export default function NotificationsScreen() {
       if (user?.role === 'CONSUMER') router.push({ pathname: '/order/[id]', params: { id: n.refId } });
       else if (user) router.replace(homeRouteFor(user) as never);
     }
+    // Back in stock / price drop: that supplier's order form. Subscription notices: Billing.
+    else if (n.kind === 'LISTING' && n.refId) router.push({ pathname: '/order' as never, params: { listingId: n.refId } });
+    else if (n.kind === 'BILLING') router.push('/(vendor)/billing' as never);
+    // Service bookings: the customer's booking, or the provider's queue.
+    else if (n.kind === 'SERVICE') {
+      const user = await getSavedUser<ApiUser>();
+      if (user?.role === 'VENDOR') router.push('/(vendor)/services' as never);
+      else if (n.refId) router.push({ pathname: '/order/service-request/[id]', params: { id: n.refId } } as never);
+    }
   }
 
   async function readAll() {
@@ -132,7 +141,7 @@ export default function NotificationsScreen() {
                 <Text style={s.time}>{when(item.createdAt)}</Text>
               </View>
               <Text style={s.body}>{item.body}</Text>
-              {item.kind ? <Text style={[s.body, { color: '#2D7450', fontWeight: '600', marginTop: 6 }]}>{item.kind === 'REFILL' ? 'Order a refill ›' : item.kind === 'ORDER' ? 'View order ›' : 'View monitor ›'}</Text> : null}
+              {item.kind ? <Text style={[s.body, { color: '#2D7450', fontWeight: '600', marginTop: 6 }]}>{item.kind === 'REFILL' ? 'Order a refill ›' : item.kind === 'ORDER' ? 'View order ›' : item.kind === 'LISTING' ? 'View item ›' : item.kind === 'BILLING' ? 'Open billing ›' : item.kind === 'SERVICE' ? 'View booking ›' : 'View monitor ›'}</Text> : null}
             </TouchableOpacity>
           )}
         />

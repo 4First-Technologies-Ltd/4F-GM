@@ -43,6 +43,7 @@ export const ROLE_LABEL: Record<AdminRole, string> = {
  *   security.read - IP blocklist; super admin only
  *   admins.read   - the admin list; granted to OPERATIONS by name below
  *   logs.read     - server logs (stack traces, paths); super admin only
+ *   leadBroadcasts.send - sending a lead broadcast: super admin only (granted to nobody by name).
  *   broadcasts.read - messages sent to users; super admin only (as is sending them, and
  *                     vendors.suspend / vendors.delete: none is granted to OPERATIONS)
  */
@@ -80,7 +81,15 @@ export const ROLE_GRANTS: Record<AdminRole, string[]> = {
     'crm.manage',
     // Creating and SENDING campaigns. marketing.unsuppress (re-subscribing an
     // opted-out address) is deliberately not granted: SUPER_ADMIN only.
+    // marketing.automate (lifecycle automations that email people daily) is likewise SUPER_ADMIN only.
     'marketing.manage',
+    // Promo codes and hiding/restoring reviews (backend routes/admin/growth.ts, requireOperations).
+    'growth.manage',
+    // Subscription plans, free time, ending a subscription, moving a business between
+    // commission and subscription billing (backend routes/admin/subscriptions.ts, requireOperations).
+    'subscriptions.manage',
+    // Cancelling a service booking (refund ticket when paid): backend routes/admin/services.ts.
+    'services.manage',
     'briefing.generate',
     'crm.note',
     'payouts.manage',

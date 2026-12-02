@@ -196,7 +196,7 @@ export const earningsModule: ResourceConfig<EarningRow> = {
       render: (e) => (
         <>
           {e.vendor.businessName}
-          <span className="adm-td-sub">Order {e.orderId.slice(0, 8)}</span>
+          <span className="adm-td-sub">{e.orderId ? `Order ${e.orderId.slice(0, 8)}` : 'Service call-out'}</span>
         </>
       )
     },

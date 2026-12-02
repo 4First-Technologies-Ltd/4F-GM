@@ -1,4 +1,8 @@
 import { prisma } from './prisma';
+import { branchAvailability } from './openingHours';
+import { demoStoreFilter, reviewerEmails } from './reviewAccess';
+import { liveVendorWhere } from './billing';
+import { StockError, checkAccessoryQuantity } from './accessories';
 import { getOrCreateSettings } from './settings';
 
 /**
@@ -75,6 +79,20 @@ export type PricedOrder = {
   listingId?: string;
   vendorId?: string;
   branchId?: string;
+  /** Listing orders: what was priced. Absent = gas. */
+  kind?: 'GAS' | 'ACCESSORY';
+  /** Cart orders: every line (lib/pricing.ts priceCart). */
+  lines?: PricedLine[];
+};
+
+/** One priced line of an order, stored as an OrderItem. */
+export type PricedLine = {
+  listingId: string;
+  kind: 'GAS' | 'ACCESSORY';
+  label: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
 };
 
 export class PricingError extends Error {
@@ -105,13 +123,19 @@ export async function priceListingOrder(
   listingId: string,
   cylinderSize: string,
   quantity: number,
-  loose: LooseRequest = {}
+  loose: LooseRequest = {},
+  /** Only app-store reviewer accounts may order from the demo store (lib/reviewAccess.ts). */
+  buyerIsReviewer = false
 ): Promise<PricedOrder> {
   const listing = await prisma.gasListing.findFirst({
     where: {
       id: listingId,
       inStock: true,
-      vendor: { status: 'APPROVED', user: { isSuspended: false } },
+      // Approved, not suspended, and on commission or with a subscription in force (lib/billing.ts).
+      vendor: {
+        ...liveVendorWhere(),
+        ...(reviewerEmails().length && !buyerIsReviewer ? { AND: [demoStoreFilter(false)] } : {})
+      },
       OR: [{ branchId: null }, { branch: { isActive: true, suspendedAt: null } }]
     },
     select: {
@@ -122,10 +146,52 @@ export async function priceListingOrder(
       cylinderSizes: true,
       otherSizes: true,
       sellsLoose: true,
-      vendor: { select: { businessName: true } }
+      kind: true,
+      title: true,
+      price: true,
+      stockQty: true,
+      inStock: true,
+      vendor: { select: { businessName: true } },
+      branch: { select: { openingHours: true, acceptingOrders: true } }
     }
   });
   if (!listing) throw new PricingError('This listing is no longer available', 404);
+
+  // Decided on server time (Lagos), so a phone with a wrong clock cannot order from a closed branch.
+  const availability = branchAvailability(listing.branch);
+  if (!availability.openNow) {
+    throw new PricingError(
+      availability.status === 'PAUSED'
+        ? `${listing.vendor.businessName} is not taking orders right now. Please try again later.`
+        : `${listing.vendor.businessName} is closed right now.${availability.opensAt ? ` It opens ${availability.opensAt}.` : ''}`,
+      409
+    );
+  }
+
+  // Accessories: fixed unit price; the stored size label is the product name (lib/accessories.ts).
+  if (listing.kind === 'ACCESSORY') {
+    if (loose.kg != null || loose.amount != null) throw new PricingError('Accessories are not sold by weight or amount');
+    try {
+      checkAccessoryQuantity(listing, quantity);
+    } catch (err) {
+      if (err instanceof StockError) throw new PricingError(err.message, 409);
+      throw err;
+    }
+    const unitPrice = Math.round(listing.price ?? 0);
+    if (!(unitPrice > 0)) throw new PricingError('This item has no price yet', 409);
+    return {
+      kind: 'ACCESSORY',
+      cylinderSize: (listing.title ?? 'Accessory').slice(0, 100),
+      quantity,
+      supplierName: listing.vendor.businessName,
+      unitPrice,
+      totalAmount: withDelivery(unitPrice, quantity, DELIVERY_FEE),
+      deliveryFee: DELIVERY_FEE,
+      listingId: listing.id,
+      vendorId: listing.vendorId,
+      branchId: listing.branchId ?? undefined
+    };
+  }
 
   if (cylinderSize === LOOSE_SIZE) {
     return priceLooseOrder(listing, quantity, loose);
@@ -218,5 +284,64 @@ export async function pricePlatformOrder(
     totalAmount: withDelivery(terms.unitPrice, quantity, terms.deliveryFee),
     // Recorded so the rider who delivers a platform order earns their share of it.
     deliveryFee: terms.deliveryFee
+  };
+}
+
+/** Most lines in one cart order. */
+export const MAX_CART_LINES = 20;
+
+/** The line a single priced listing order makes. */
+export function lineOf(p: PricedOrder, requested: { cylinderSize: string; quantity: number }): PricedLine {
+  return {
+    listingId: p.listingId ?? '',
+    kind: p.kind ?? 'GAS',
+    label: p.cylinderSize ?? requested.cylinderSize,
+    quantity: p.quantity ?? requested.quantity,
+    unitPrice: p.unitPrice,
+    lineTotal: p.totalAmount - (p.deliveryFee ?? 0)
+  };
+}
+
+/** "12.5 kg × 2, Regulator × 1": what order lists and alerts show for a cart. */
+export function cartSummary(lines: { label: string; quantity: number }[]): string {
+  const text = lines.map((l) => `${l.label} × ${l.quantity}`).join(', ');
+  return text.length > 180 ? `${text.slice(0, 177)}…` : text;
+}
+
+/**
+ * Prices a cart: every line priced as its own listing order (same rules, same stock and
+ * opening-hours checks), all from ONE supplier branch (one pickup, one rider), and ONE
+ * delivery fee for the lot. A single-line cart is exactly that line's order. The stored size
+ * label becomes the lines summary and the quantity 1, so screens that print "size × qty" work.
+ */
+export async function priceCart(
+  lines: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number }[],
+  buyerIsReviewer = false
+): Promise<PricedOrder> {
+  if (lines.length === 0) throw new PricingError('Your cart is empty');
+  if (lines.length > MAX_CART_LINES) throw new PricingError(`A cart can hold up to ${MAX_CART_LINES} items`);
+  const priced: PricedOrder[] = [];
+  for (const l of lines) {
+    priced.push(await priceListingOrder(l.listingId, l.cylinderSize, l.quantity, { kg: l.looseKg, amount: l.looseAmount }, buyerIsReviewer));
+  }
+  const first = priced[0];
+  if (priced.some((p) => p.vendorId !== first.vendorId || (p.branchId ?? null) !== (first.branchId ?? null))) {
+    throw new PricingError('A cart can only hold items from one supplier. Check out these items first, then start a new cart.', 409);
+  }
+  const pricedLines = priced.map((p, i) => lineOf(p, lines[i]));
+  if (pricedLines.length === 1) return { ...first, lines: pricedLines };
+  const gas = pricedLines.reduce((t, l) => t + l.lineTotal, 0);
+  return {
+    supplierName: first.supplierName,
+    cylinderSize: cartSummary(pricedLines),
+    quantity: 1,
+    unitPrice: gas,
+    totalAmount: gas + DELIVERY_FEE,
+    deliveryFee: DELIVERY_FEE,
+    listingId: first.listingId,
+    vendorId: first.vendorId,
+    branchId: first.branchId,
+    kind: pricedLines.every((l) => l.kind === 'ACCESSORY') ? 'ACCESSORY' : 'GAS',
+    lines: pricedLines
   };
 }

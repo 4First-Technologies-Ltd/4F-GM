@@ -1,8 +1,10 @@
+import { shortName, vendorRatings } from '../lib/reviews';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
-import { Prisma, VendorPlan } from '@prisma/client';
+import { BusinessType, Prisma, VendorPlan } from '@prisma/client';
+import { billingModelFor, normaliseBusinessTypes } from '../lib/billing';
 import { listingPatchSchema, listingSchema } from '../lib/vendorSchemas';
 import { branchSchema, findMainBranch, findOwnBranch, isSellable } from '../lib/branches';
 import { asyncHandler } from '../lib/asyncHandler';
@@ -26,6 +28,8 @@ import {
 } from '../lib/storage';
 import { rcNumberSchema } from '../lib/rcNumber';
 import { checkOwnImageKey, withImage, withLogo } from '../lib/images';
+import { planLimitsFor } from '../lib/subscriptions';
+import { createAccessory, updateAccessory } from './vendorAccessories';
 import { documentUploadLimiter } from '../lib/security';
 import {
   cooldownExpiry,
@@ -86,7 +90,9 @@ router.get(
           netAmount: true,
           status: true,
           createdAt: true,
-          order: { select: { cylinderSize: true, quantity: true } }
+          order: { select: { cylinderSize: true, quantity: true } },
+          // Service visits (lib/services.ts) have no order: the call-out fee of this booking.
+          serviceRequest: { select: { id: true, service: { select: { title: true } } } }
         }
       })
     ]);
@@ -155,6 +161,9 @@ const profileSchema = z.object({
     .optional(),
   lat: z.number().optional(),
   lng: z.number().optional(),
+  // What the business sells. Missing (older app builds) means gas. Decides the billing
+  // model on creation (lib/billing.ts): gas → commission, otherwise → subscription.
+  businessTypes: z.array(z.nativeEnum(BusinessType)).min(1, 'Choose what your business sells').optional(),
   // Additional branches created at sign-up, besides the main one that is
   // seeded from the business location above.
   branches: z.array(branchSchema).max(19).optional()
@@ -169,10 +178,13 @@ router.post(
       return res.status(400).json({ error: result.error.issues[0].message });
     }
 
-    const { plan, branches: extraBranches = [], ...details } = result.data;
+    const { plan, branches: extraBranches = [], businessTypes: typesIn, ...details } = result.data;
+    const businessTypes = normaliseBusinessTypes(typesIn);
+    const billingModel = billingModelFor(businessTypes);
 
     const effectivePlan = plan ?? DEFAULT_PLAN;
-    if (1 + extraBranches.length > PLANS[effectivePlan].maxBranches) {
+    // Subscription businesses get their branch cap from the plan they pick later (Billing).
+    if (billingModel === 'COMMISSION' && 1 + extraBranches.length > PLANS[effectivePlan].maxBranches) {
       return res.status(400).json({
         error: `The ${PLANS[effectivePlan].name} plan allows up to ${PLANS[effectivePlan].maxBranches} branches`,
         code: 'BRANCH_LIMIT'
@@ -182,10 +194,11 @@ router.post(
     const saved = await saveWithRcCheck(() =>
       prisma.vendorProfile.upsert({
         where: { userId: req.user!.sub },
-        create: { userId: req.user!.sub, plan: plan ?? DEFAULT_PLAN, ...details },
+        create: { userId: req.user!.sub, plan: plan ?? DEFAULT_PLAN, businessTypes, billingModel, ...details },
         // Re-posting the profile must not become a back door around the plan
-        // cooldown — switching plans goes through PATCH /plan only.
-        update: details
+        // cooldown — switching plans goes through PATCH /plan only. Nor can it change
+        // how the business is billed: only admins move a business between models.
+        update: { ...details, ...(typesIn ? { businessTypes } : {}) }
       })
     );
     if (!saved.ok) return res.status(409).json(RC_IN_USE);
@@ -235,7 +248,10 @@ const patchSchema = z.object({
   // paths and base64 blobs, neither of which other devices can load.
   logoKey: z.string().min(1).nullable().optional(),
   lat: z.number().optional(),
-  lng: z.number().optional()
+  lng: z.number().optional(),
+  // A business may start or stop selling a kind of thing. This never changes how it is
+  // billed (that stays with admins), so a gas vendor adding accessories stays on commission.
+  businessTypes: z.array(z.nativeEnum(BusinessType)).min(1, 'Choose what your business sells').optional()
 });
 
 router.patch(
@@ -252,7 +268,8 @@ router.patch(
       return res.status(404).json({ error: 'Vendor profile not found' });
     }
 
-    const { logoKey, ...fields } = result.data;
+    const { logoKey, businessTypes: typesIn, ...rest } = result.data;
+    const fields = { ...rest, ...(typesIn ? { businessTypes: normaliseBusinessTypes(typesIn) } : {}) };
     if (logoKey) {
       const problem = await checkOwnImageKey('logo', existing.id, logoKey);
       if (problem) return res.status(400).json({ error: problem });
@@ -404,11 +421,6 @@ router.post(
   '/listings',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const result = listingSchema.safeParse(req.body);
-    if (!result.success) {
-      return res.status(400).json({ error: result.error.issues[0].message });
-    }
-
     const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
     if (!profile) {
       return res.status(404).json({ error: 'Vendor profile not found' });
@@ -418,6 +430,27 @@ router.post(
     // so nothing goes live until an admin approves. A rejected vendor cannot add more.
     if (profile.status === 'REJECTED') {
       return res.status(403).json({ error: 'Your vendor application was rejected. Contact support.' });
+    }
+
+    // Subscription plans cap how many listings a business keeps (lib/subscriptions.ts).
+    const { maxListings } = await planLimitsFor(profile.id);
+    if (maxListings != null && (await prisma.gasListing.count({ where: { vendorId: profile.id } })) >= maxListings) {
+      return res.status(409).json({ error: `Your plan allows up to ${maxListings} listings. Choose a bigger plan from Billing.`, code: 'LISTING_LIMIT' });
+    }
+
+    if (req.body?.kind === 'ACCESSORY') return createAccessory(req, res, profile);
+
+    // Gas is commission business: a business billed by subscription cannot start selling it here.
+    if (profile.billingModel === 'SUBSCRIPTION') {
+      return res.status(409).json({
+        error: 'Your business is set up to sell accessories and services. Contact support to start selling gas.',
+        code: 'GAS_NOT_ALLOWED'
+      });
+    }
+
+    const result = listingSchema.safeParse(req.body);
+    if (!result.success) {
+      return res.status(400).json({ error: result.error.issues[0].message });
     }
     if (result.data.cylinderSizes.length === 0 && !result.data.sellsLoose) {
       return res.status(400).json({ error: 'Select at least one cylinder size, or sell loose gas by kg' });
@@ -449,11 +482,6 @@ router.patch(
   '/listings/:id',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const result = listingPatchSchema.safeParse(req.body);
-    if (!result.success) {
-      return res.status(400).json({ error: result.error.issues[0].message });
-    }
-
     const { id } = req.params;
 
     const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
@@ -464,6 +492,12 @@ router.patch(
     const exists = await prisma.gasListing.findFirst({ where: { id, vendorId: profile.id } });
     if (!exists) {
       return res.status(404).json({ error: 'Listing not found' });
+    }
+    if (exists.kind === 'ACCESSORY') return updateAccessory(req, res, profile, exists);
+
+    const result = listingPatchSchema.safeParse(req.body);
+    if (!result.success) {
+      return res.status(400).json({ error: result.error.issues[0].message });
     }
 
     // Moving a listing to another branch needs the same ownership check.
@@ -511,6 +545,7 @@ router.delete(
 
     await prisma.gasListing.delete({ where: { id } });
     await deleteImage(exists.imageKey);
+    for (const key of exists.imageKeys ?? []) await deleteImage(key);
     return res.json({ message: 'Listing deleted' });
   })
 );
@@ -529,7 +564,8 @@ router.get(
       include: {
         consumer: { select: { id: true, name: true, email: true } },
         listing: true,
-        rider: { select: { id: true, phone: true, user: { select: { name: true } } } }
+        rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { createdAt: 'desc' }
     });
@@ -597,5 +633,28 @@ router.patch(
 // Removed: riders now claim accepted orders from the job pool. Old builds get a clear message.
 router.patch('/orders/:id/rider', requireAuth, (_req, res) => res.status(410).json(RIDERS_CHOOSE_JOBS));
 router.get('/riders', requireAuth, (_req, res) => res.status(410).json(RIDERS_CHOOSE_JOBS));
+
+// What customers said about this business: the average and the latest reviews (hidden ones excluded).
+router.get(
+  '/reviews',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const vendor = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub }, select: { id: true } });
+    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
+    const [summary, reviews] = await Promise.all([
+      vendorRatings([vendor.id]),
+      prisma.review.findMany({
+        where: { vendorId: vendor.id, hiddenAt: null },
+        select: { id: true, orderId: true, vendorRating: true, comment: true, createdAt: true, consumer: { select: { name: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: 100
+      })
+    ]);
+    return res.json({
+      rating: summary.get(vendor.id) ?? { average: 0, count: 0 },
+      reviews: reviews.map(({ consumer, ...r }) => ({ ...r, reviewer: shortName(consumer.name) }))
+    });
+  })
+);
 
 export default router;

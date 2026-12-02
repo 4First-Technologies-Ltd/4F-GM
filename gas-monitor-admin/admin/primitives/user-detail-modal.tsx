@@ -19,6 +19,17 @@ import { adminFetch } from '@/lib/api';
 import { usePermission } from '@/admin/permissions/use-permission';
 import type { BranchRow, UserDetail } from '@/admin/modules/types';
 
+const DAY_LABELS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']] as const;
+
+/** "Mon 08:00–18:00, …, Sun closed", or "open all day" when the branch set none. */
+function hoursLine(h: BranchRow['openingHours']): string {
+  if (!h) return 'open all day';
+  return DAY_LABELS.map(([k, label]) => {
+    const d = h[k];
+    return `${label} ${d === undefined ? 'all day' : d === null ? 'closed' : `${d.open}–${d.close}`}`;
+  }).join(', ');
+}
+
 const PLAN_NAMES = { BASIC: 'Basic (5%)', GROWTH: 'Growth (7%)', PRO: 'Pro / Premium (10%)' } as const;
 
 function Field({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
@@ -79,9 +90,11 @@ function BranchItem({ vendorId, branch, onChanged }: { vendorId: string; branch:
         {branch.isMain ? ' · Main' : ''}
         {branch.isActive ? '' : ' · Closed'}
         {branch.suspendedAt ? ' · Suspended' : ''}
+        {branch.acceptingOrders === false ? ' · Orders paused' : ''}
         <span className="adm-td-sub">
           {[branch.address, branch.city, branch.state].filter(Boolean).join(', ')} · {branch.phone}
         </span>
+        <span className="adm-td-sub">Hours: {hoursLine(branch.openingHours)}</span>
         {branch.suspendedAt && (
           <span className="adm-td-sub">
             Suspended {formatDate(branch.suspendedAt)}: {branch.suspendedReason}
@@ -187,7 +200,21 @@ export function UserDetailModal({
             <dl className="adm-detail-fields">
               <Field label="Name">{user.name}</Field>
               <Field label="Email">{user.email}</Field>
-              <Field label="Phone">{user.phone}</Field>
+              <Field label="Signs in with">
+                {user.signInMethods
+                  ? [
+                      user.signInMethods.password && 'Password',
+                      user.signInMethods.google && 'Google',
+                      user.signInMethods.apple && 'Apple'
+                    ].filter(Boolean).join(', ') || 'No sign-in method (reset password to restore)'
+                  : null}
+              </Field>
+              <Field label="Phone">
+                {user.phone}
+                {user.phone ? (user.phoneVerifiedAt ? ' (verified by SMS)' : ' (not verified)') : null}
+              </Field>
+              <Field label="Referral code">{user.referralCode ?? null}</Field>
+              <Field label="Free deliveries waiting">{user.freeDeliveryCredits ?? null}</Field>
               <Field label="Device phone">{user.devicePhone}</Field>
               <Field label="Joined">{formatDateTime(user.createdAt)}</Field>
               <Field label="Last updated">{formatDateTime(user.updatedAt)}</Field>
@@ -195,6 +222,19 @@ export function UserDetailModal({
               <Field label="Email notifications">{yesNo(user.emailNotifEnabled)}</Field>
               <Field label="SMS alerts">{yesNo(user.smsAlertsEnabled)}</Field>
               <Field label="Unit preference">{humaniseEnum(user.unitPreference)}</Field>
+              <Field label="Marketing emails">
+                {user.marketingOptIn === undefined
+                  ? null
+                  : !user.marketingOptIn
+                    ? 'No'
+                    : user.marketingConsentAt
+                      ? `Yes, since ${formatDateTime(user.marketingConsentAt)}${user.marketingConsentSource ? ` (${humaniseEnum(user.marketingConsentSource)})` : ''}`
+                      : 'Yes (account from before consent was asked: not proven)'}
+              </Field>
+              <Field label="Usage analytics">{user.analyticsOptIn === undefined ? null : yesNo(user.analyticsOptIn)}</Field>
+              <Field label="Declared 18 or older">
+                {user.ageConfirmedAt ? formatDateTime(user.ageConfirmedAt) : user.marketingOptIn === undefined ? null : 'Not asked (older account)'}
+              </Field>
               <Field label="Full ID" full>
                 <code>{user.id}</code>
               </Field>

@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { PrivacyLink } from '@/components/privacy-link';
 
 const C = {
   bg: '#EDF7ED',
@@ -162,6 +163,7 @@ export default function SettingsScreen() {
 
         {/* Insights & help */}
         <View style={[s.card, { ...cardShadow }]}>
+          <LinkRow label="Invite friends, get free delivery" icon="tag.fill" onPress={() => router.push('/invite' as never)} />
           <LinkRow label="Spending analytics" icon="chart.bar.fill" onPress={() => router.push('/analytics')} />
           <LinkRow label="Privacy Policy" icon="shield.fill" onPress={() => router.push('/legal/privacy')} />
           <LinkRow label="Terms of Service" icon="doc.fill" onPress={() => router.push('/legal/terms')} isLast />
@@ -186,6 +188,7 @@ export default function SettingsScreen() {
         </TouchableOpacity>
 
         <ReportBugLink />
+        <PrivacyLink />
         <DeleteAccountLink />
 
         <View style={{ height: 32 }} />

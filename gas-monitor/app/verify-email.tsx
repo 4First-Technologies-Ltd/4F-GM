@@ -48,6 +48,7 @@ export default function VerifyEmailScreen() {
             businessAddress: pending.businessAddress,
             phone: pending.phone,
             rcNumber: pending.rcNumber,
+            businessTypes: pending.businessTypes,
             lat: pending.lat,
             lng: pending.lng,
             branches: pending.branches?.length ? pending.branches : undefined,

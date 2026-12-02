@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -7,6 +7,8 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { advanceOrder, releaseJob } from '@/hooks/use-rider-orders';
 import { DeliveryPinModal } from '@/components/delivery-pin-modal';
 import { riderApi, RiderOrder } from '@/lib/api';
+import { OrderChat } from '@/components/order-chat';
+import { currentPosition } from '@/components/rider-job-pool';
 import {
   RIDER_STATUS_META, fmtNaira, nextRiderAction, orderRef, supplierLabel, callNumber, openInMaps, pickupAddress,
 } from '@/lib/riderOrders';
@@ -67,6 +69,20 @@ function ContactRow({
 export default function RiderOrderDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const [order, setOrder] = useState<RiderOrder | null>(null);
+
+  // While out for delivery, report the position every 30 seconds so the customer can follow
+  // it (backend GET /orders/:id/tracking shows it to that customer only, until delivery).
+  const outForDelivery = order?.status === 'OUT_FOR_DELIVERY';
+  useEffect(() => {
+    if (!outForDelivery) return;
+    const tick = async () => {
+      const pos = await currentPosition();
+      if (pos) await riderApi.updateLocation(pos).catch(() => {});
+    };
+    tick();
+    const t = setInterval(tick, 30_000);
+    return () => clearInterval(t);
+  }, [outForDelivery]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [advancing, setAdvancing] = useState(false);
@@ -183,6 +199,7 @@ export default function RiderOrderDetailScreen() {
               </View>
               <Text style={s.note}>Paid online — no cash to collect.</Text>
             </View>
+            <OrderChat orderId={order.id} side="RIDER" />
           </ScrollView>
 
           {action && (

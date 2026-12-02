@@ -1,6 +1,7 @@
 import { prisma } from './prisma';
 import { GatewayError, getGateway } from './gateways';
 import { afterOrderPaid } from './dispatch';
+import { refundFreeDeliveryCredit, rewardReferralOnFirstPaidOrder } from './referrals';
 
 /**
  * Moves a paid order PENDING → CONFIRMED. Only a PENDING order moves (a later
@@ -10,13 +11,30 @@ import { afterOrderPaid } from './dispatch';
  * (PIN email, vendor alert, platform orders into the job pool).
  */
 export async function confirmOrder(orderId: string, paystackStatus = 'success') {
-  const { count } = await prisma.order.updateMany({
-    where: { id: orderId, status: 'PENDING' },
-    data: { status: 'CONFIRMED', paystackStatus, confirmedAt: new Date() }
-  });
+  const data = { status: 'CONFIRMED' as const, paystackStatus, confirmedAt: new Date() };
+  let { count } = await prisma.order.updateMany({ where: { id: orderId, status: 'PENDING' }, data });
+  let revived = false;
+  if (count === 0) {
+    // An order we expired as unpaid is brought back if the payment turns out to have gone through.
+    ({ count } = await prisma.order.updateMany({ where: { id: orderId, status: 'CANCELLED', paystackStatus: EXPIRED_STATUS }, data }));
+    revived = count > 0;
+  }
   if (count > 0) await afterOrderPaid(orderId);
-  return prisma.order.findUnique({ where: { id: orderId } });
+  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  if (count > 0 && order?.consumerId) {
+    // The expiry gave a free delivery back: take it again now that the order is paid after all.
+    if (revived && order.freeDeliveryUsed) {
+      await prisma.user
+        .updateMany({ where: { id: order.consumerId, freeDeliveryCredits: { gt: 0 } }, data: { freeDeliveryCredits: { decrement: 1 } } })
+        .catch(() => {});
+    }
+    await rewardReferralOnFirstPaidOrder(order.consumerId, orderId);
+  }
+  return order;
 }
+
+/** `paystackStatus` of an order cancelled because it was never paid (see expireUnpaidOrders). */
+export const EXPIRED_STATUS = 'expired_unpaid';
 
 /**
  * Asks the order's own gateway whether it is paid (amount included) and confirms
@@ -52,7 +70,8 @@ const BATCH = 50;
 export async function reconcilePendingOrders(now = new Date()): Promise<number> {
   const orders = await prisma.order.findMany({
     where: {
-      status: 'PENDING',
+      // Expired-unpaid orders too, so a payment that landed after the expiry still confirms.
+      OR: [{ status: 'PENDING' }, { status: 'CANCELLED', paystackStatus: EXPIRED_STATUS }],
       paymentProvider: { in: RECONCILED },
       paystackRef: { not: null },
       createdAt: { lt: new Date(now.getTime() - MIN_AGE_MS), gt: new Date(now.getTime() - MAX_AGE_MS) }
@@ -75,9 +94,56 @@ export async function reconcilePendingOrders(now = new Date()): Promise<number> 
   return confirmed;
 }
 
+/**
+ * How long an unpaid order may wait (GoBuyMe's staleOrderJob). Env ORDER_PENDING_TTL_MIN,
+ * default 60; anything under 30 is ignored so a typo cannot cancel people mid-payment.
+ */
+export function pendingTtlMs(): number {
+  const n = Number(process.env.ORDER_PENDING_TTL_MIN);
+  return (Number.isFinite(n) && n >= 30 ? n : 60) * 60_000;
+}
+
+/**
+ * Cancels orders still unpaid after the TTL, so an abandoned checkout stops
+ * showing as an open order (and stops blocking account deletion and branch
+ * closing). Every gateway is asked first: a paid one is confirmed instead.
+ * Cancelled ones get `paystackStatus = expired_unpaid`, and confirmOrder still
+ * accepts them, so a payment that lands later revives the order.
+ * Returns how many were cancelled.
+ */
+export async function expireUnpaidOrders(now = new Date()): Promise<number> {
+  const orders = await prisma.order.findMany({
+    where: { status: 'PENDING', createdAt: { lt: new Date(now.getTime() - pendingTtlMs()) } },
+    orderBy: { createdAt: 'asc' },
+    take: BATCH,
+    select: { id: true, paymentProvider: true, paystackRef: true, totalAmount: true, createdAt: true, freeDeliveryUsed: true, consumerId: true }
+  });
+
+  let expired = 0;
+  for (const order of orders) {
+    try {
+      if (order.paystackRef && (await verifyAndConfirm(order))) continue;
+    } catch (err) {
+      // The gateway could not answer: leave the order for the next pass rather than cancel a payment
+      // we could not check, up to MAX_AGE (a late payment still revives it after that).
+      if (!(err instanceof GatewayError)) console.error('[expire] unexpected error', { orderId: order.id, err });
+      if (now.getTime() - order.createdAt.getTime() < MAX_AGE_MS) continue;
+    }
+    const { count } = await prisma.order.updateMany({
+      where: { id: order.id, status: 'PENDING' },
+      data: { status: 'CANCELLED', paystackStatus: EXPIRED_STATUS }
+    });
+    expired += count;
+    // The free delivery it would have used goes back to the customer.
+    if (count > 0 && order.freeDeliveryUsed) await refundFreeDeliveryCredit(order.consumerId).catch(() => {});
+  }
+  if (expired) console.warn(`[expire] cancelled ${expired} order(s) that were never paid`);
+  return expired;
+}
+
 let running = false;
 
-/** Runs the reconcile pass every 5 minutes. Assumes a single backend instance (confirmation is idempotent either way). */
+/** Runs the reconcile pass (then the unpaid-order expiry) every 5 minutes. Assumes a single backend instance (confirmation is idempotent either way). */
 export function startOrderReconciler(): void {
   if (process.env.ORDER_RECONCILE_ENABLED === 'false') return;
   const tick = async () => {
@@ -85,6 +151,7 @@ export function startOrderReconciler(): void {
     running = true;
     try {
       await reconcilePendingOrders();
+      if (process.env.ORDER_EXPIRY_ENABLED !== 'false') await expireUnpaidOrders();
     } catch (err) {
       console.error('[reconcile] pass failed', err);
     } finally {

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
-import { PLANS } from '../lib/plans';
+import { planLimitsFor } from '../lib/subscriptions';
 import { z } from 'zod';
 import { inviteExpiry, inviteLink, MAX_STAFF_PER_BRANCH, newInviteToken } from '../lib/staff';
 import { sendManagerInviteEmail } from '../lib/email';
@@ -36,7 +36,7 @@ router.get(
       where: { vendorId: vendor.id },
       orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }]
     });
-    return res.json({ branches, maxBranches: PLANS[vendor.plan].maxBranches });
+    return res.json({ branches, maxBranches: (await planLimitsFor(vendor.id)).maxBranches });
   })
 );
 
@@ -50,7 +50,7 @@ router.post(
     if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
 
     const { openingHours, ...data } = result.data;
-    const max = PLANS[vendor.plan].maxBranches;
+    const max = (await planLimitsFor(vendor.id)).maxBranches;
 
     // Count and create in one serializable transaction so two parallel requests
     // cannot both slip under the plan cap. The first branch becomes the main one.
@@ -74,7 +74,7 @@ router.post(
 
       if (!branch) {
         return res.status(409).json({
-          error: `Your ${PLANS[vendor.plan].name} plan allows up to ${max} branch${max === 1 ? '' : 'es'}`,
+          error: `Your plan allows up to ${max} branch${max === 1 ? '' : 'es'}`,
           code: 'BRANCH_LIMIT'
         });
       }
@@ -104,7 +104,11 @@ router.patch(
     const { openingHours, ...data } = result.data;
     const branch = await prisma.branch.update({
       where: { id: existing.id },
-      data: { ...data, ...(openingHours ? { openingHours: openingHours as object } : {}) }
+      data: {
+        ...data,
+        // Clearing the hours stores {} (no days = open all day), which avoids importing Prisma's DbNull here.
+        ...(openingHours === null ? { openingHours: {} } : openingHours ? { openingHours: openingHours as object } : {})
+      }
     });
     return res.json({ branch });
   })
@@ -183,7 +187,7 @@ router.post(
     }
     if (existing.isActive) return res.json({ branch: existing });
 
-    const max = PLANS[vendor.plan].maxBranches;
+    const max = (await planLimitsFor(vendor.id)).maxBranches;
     const active = await prisma.branch.count({ where: { vendorId: vendor.id, isActive: true } });
     if (active >= max) {
       return res.status(409).json({ error: `Your plan allows up to ${max} active branches`, code: 'BRANCH_LIMIT' });

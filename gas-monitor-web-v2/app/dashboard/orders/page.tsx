@@ -7,6 +7,10 @@ import { ordersApi, Order } from '@/lib/api';
 import { STATUS_LABEL, customerStatusLabel, formatNaira, isOpenOrder } from '@/lib/format';
 import { AlertCircle } from 'lucide-react';
 import { VendorOrders } from '@/components/vendor/VendorOrders';
+import { RateOrderButton, RatingStars } from '@/components/orders/RateOrder';
+import { OrderChat, RiderTracking } from '@/components/orders/OrderChat';
+import { orderLabel } from '@/lib/order-label';
+import { BuyAgainButton, RateProductsButton } from '@/components/orders/OrderAgain';
 
 type StatusFilter = 'ALL' | Order['status'];
 
@@ -80,7 +84,7 @@ function OrdersPageContent() {
               >
                 <div className="text-sm">
                   <p className="font-medium text-foreground">
-                    {o.supplierName ?? 'Your order'} · {o.cylinderSize} × {o.quantity}
+                    {o.supplierName ?? 'Your order'} · {orderLabel(o)}
                   </p>
                   <p className="text-muted-foreground">
                     {customerStatusLabel(o)}. Give the rider this PIN only once you have your gas.
@@ -89,6 +93,12 @@ function OrdersPageContent() {
                 <p className="font-mono text-2xl font-bold tracking-[0.3em] text-primary" aria-label={`Delivery PIN ${o.deliveryPin}`}>
                   {o.deliveryPin}
                 </p>
+                {o.riderId && (
+                  <div className="w-full space-y-3">
+                    {o.status === 'OUT_FOR_DELIVERY' && <RiderTracking orderId={o.id} />}
+                    <OrderChat orderId={o.id} side="CUSTOMER" />
+                  </div>
+                )}
               </div>
             ))}
         </div>
@@ -156,6 +166,9 @@ function OrdersPageContent() {
                 <th className="px-6 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                   Placed
                 </th>
+                <th className="px-6 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  Rating
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -165,10 +178,13 @@ function OrdersPageContent() {
                     {order.supplierName ?? '—'}
                   </td>
                   <td className="px-6 py-4 text-sm text-foreground">
-                    {order.cylinderSize} × {order.quantity}
+                    {orderLabel(order)}
                   </td>
                   <td className="px-6 py-4 text-sm font-medium text-foreground">
                     {formatNaira(order.totalAmount)}
+                    {(order.discountAmount ?? 0) > 0 && (
+                      <span className="block text-xs font-normal text-primary">saved {formatNaira(order.discountAmount ?? 0)}</span>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-sm">
                     <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${STATUS_BADGE_COLORS[order.status]}`}>
@@ -177,6 +193,34 @@ function OrdersPageContent() {
                   </td>
                   <td className="px-6 py-4 text-sm text-muted-foreground">
                     {new Date(order.createdAt).toLocaleDateString()}
+                  </td>
+                  <td className="px-6 py-4 text-sm">
+                    {order.review ? (
+                      <RatingStars value={order.review.vendorRating} />
+                    ) : order.status === 'DELIVERED' && order.vendorId ? (
+                      <RateOrderButton
+                        orderId={order.id}
+                        hasRider={!!order.riderId}
+                        onRated={(review) => setOrders((list) => list.map((o) => (o.id === order.id ? { ...o, review } : o)))}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                    <div className="mt-1 flex flex-col items-start gap-1">
+                      <RateProductsButton
+                        order={order}
+                        onRated={(ids) =>
+                          setOrders((list) =>
+                            list.map((o) =>
+                              o.id === order.id
+                                ? { ...o, productReviews: [...(o.productReviews ?? []), ...ids.map((listingId) => ({ listingId, rating: 0, comment: null, createdAt: new Date().toISOString() }))] }
+                                : o
+                            )
+                          )
+                        }
+                      />
+                      <BuyAgainButton order={order} />
+                    </div>
                   </td>
                 </tr>
               ))}

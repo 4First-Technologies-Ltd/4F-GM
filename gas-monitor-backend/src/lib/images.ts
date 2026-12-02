@@ -6,10 +6,11 @@ export const withLogo = <T extends { logoUrl: string | null }>(profile: T): T =>
   logoUrl: publicImageUrl(profile.logoUrl)
 });
 
-/** Add `imageUrl` next to the stored `imageKey`. */
-export const withImage = <T extends { imageKey: string | null }>(listing: T) => ({
+/** Add `imageUrl` next to the stored `imageKey`, and `imageUrls` for an accessory's gallery. */
+export const withImage = <T extends { imageKey: string | null; imageKeys?: string[] }>(listing: T) => ({
   ...listing,
-  imageUrl: publicImageUrl(listing.imageKey)
+  imageUrl: publicImageUrl(listing.imageKey),
+  imageUrls: (listing.imageKeys ?? []).map((k) => publicImageUrl(k)).filter((u): u is string => !!u)
 });
 
 /**

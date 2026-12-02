@@ -15,6 +15,7 @@ import { BeatSection } from "@/components/scroll/BeatSection";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { ButtonLink } from "@/components/motion/button/base";
 import { VendorPathModal } from "@/components/site/VendorPathModal";
+import { SubscriptionPlans } from "@/components/site/SubscriptionPlans";
 import { planRate } from "@/lib/plans";
 import { cn } from "@/lib/utils";
 
@@ -255,6 +256,22 @@ export default function PricingPage() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      </BeatSection>
+
+      {/* Subscription plans: accessory and service businesses (no gas) */}
+      <BeatSection beat={2} level={0.5} className="px-6 py-20">
+        <div className="mx-auto w-full max-w-7xl">
+          <p className="font-mono text-xs uppercase tracking-[0.28em] text-primary">Accessories and services</p>
+          <h2 className="mt-4 text-3xl font-semibold sm:text-4xl">A flat subscription, no commission</h2>
+          <p className="mt-4 max-w-2xl text-muted-foreground">
+            Businesses that sell accessories (cylinders, regulators, hoses, burners, cookers) or offer services (installation,
+            leak checks, repairs) and do not sell gas pay a monthly or yearly subscription instead, and keep the full price of
+            what they sell. Gas vendors list accessories and services under their usual commission.
+          </p>
+          <div className="mt-10">
+            <SubscriptionPlans />
           </div>
         </div>
       </BeatSection>

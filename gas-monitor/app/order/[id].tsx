@@ -7,8 +7,11 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ordersApi, type ConsumerOrder, type OrderStatus } from '@/lib/api';
+import { RateOrder } from '@/components/rate-order';
+import { BuyAgainButton, RateProducts } from '@/components/order-again';
+import { OrderChat, RiderTracking } from '@/components/order-chat';
 import {
-  STATUS_META, STATUS_CONTENT, TIMELINE_STEPS, fmtPrice, fmtDate, fmtTime, initialsOf, shortRef, supplierOf,
+  statusMetaFor, statusContentFor, TIMELINE_STEPS, fmtPrice, fmtDate, fmtTime, initialsOf, shortRef, supplierOf,
 } from '@/app/order/_shared';
 
 // ── Palette ───────────────────────────────────────────────────────────────────
@@ -219,8 +222,8 @@ export default function OrderDetailScreen() {
     );
   }
 
-  const meta = STATUS_META[order.status];
-  const content = STATUS_CONTENT[order.status];
+  const meta = statusMetaFor(order);
+  const content = statusContentFor(order);
   const showTimeline = order.status !== 'CANCELLED';
   const supplier = supplierOf(order);
 
@@ -322,16 +325,18 @@ export default function OrderDetailScreen() {
 
         {/* Order items */}
         <Section title="Order Items" icon="shippingbox.fill">
-          <View style={s.itemRow}>
-            <View style={s.itemIconCircle}>
-              <IconSymbol name="flame.fill" size={20} color={C.accent} />
+          {(order.items?.length ? order.items : [{ id: 'single', label: `${order.cylinderSize} cylinder`, quantity: order.quantity, kind: 'GAS' as const, lineTotal: null as number | null }]).map((it) => (
+            <View key={it.id} style={s.itemRow}>
+              <View style={s.itemIconCircle}>
+                <IconSymbol name={it.kind === 'ACCESSORY' ? 'cube.box.fill' : 'flame.fill'} size={20} color={C.accent} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.itemLabel}>{it.label}</Text>
+                <Text style={s.itemSub}>{it.lineTotal != null ? fmtPrice(it.lineTotal) : 'Includes delivery'}</Text>
+              </View>
+              <Text style={s.itemQty}>× {it.quantity}</Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.itemLabel}>{order.cylinderSize} cylinder</Text>
-              <Text style={s.itemSub}>Includes delivery</Text>
-            </View>
-            <Text style={s.itemQty}>× {order.quantity}</Text>
-          </View>
+          ))}
           <View style={{ borderTopWidth: 1, borderTopColor: C.border, paddingTop: 2 }}>
             <View style={[dr.row, s.totalRow]}>
               <Text style={s.totalLabel}>Total</Text>
@@ -358,6 +363,12 @@ export default function OrderDetailScreen() {
         <Section title="Payment" icon="tag.fill">
           <DetailRow label="Method" value="Paystack" />
           {order.paystackRef ? <DetailRow label="Reference" value={order.paystackRef} /> : null}
+          {(order.discountAmount ?? 0) > 0 && (
+            <DetailRow
+              label={order.freeDeliveryUsed ? 'Discount (incl. free delivery)' : 'Discount'}
+              value={`−${fmtPrice(order.discountAmount ?? 0)}`}
+            />
+          )}
           <DetailRow
             label={order.status === 'PENDING' ? 'Amount due' : 'Amount paid'}
             value={fmtPrice(order.totalAmount)}
@@ -365,8 +376,30 @@ export default function OrderDetailScreen() {
           />
         </Section>
 
-        {/* Action button — there is no consumer cancel endpoint, so none is offered. */}
+        {order.status === 'OUT_FOR_DELIVERY' && <RiderTracking orderId={order.id} />}
+        {!!order.riderId && ['ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(order.status) && (
+          <OrderChat orderId={order.id} side="CUSTOMER" />
+        )}
+
         {order.status === 'DELIVERED' && (
+          <RateOrder
+            orderId={order.id}
+            hasRider={!!order.riderId}
+            review={order.review}
+            onRated={(review) => setOrder((o) => (o ? { ...o, review } : o))}
+          />
+        )}
+
+        <RateProducts
+          order={order}
+          onRated={(ids) =>
+            setOrder((o) => (o ? { ...o, productReviews: [...(o.productReviews ?? []), ...ids.map((listingId) => ({ listingId, rating: 0 }))] } : o))
+          }
+        />
+
+        {/* Action button — there is no consumer cancel endpoint, so none is offered. */}
+        <BuyAgainButton order={order} />
+        {order.status === 'DELIVERED' && !order.listingId && !order.items?.length && (
           <TouchableOpacity style={s.actionBtnGreen} onPress={() => router.push('/order')} activeOpacity={0.85}>
             <IconSymbol name="arrow.clockwise" size={17} color="#fff" />
             <Text style={s.actionBtnText}>Reorder</Text>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState, FormEvent } from 'react';
 import { useAuth } from '@/lib/auth-context';
+import { VerifyPhone } from '@/components/dashboard/VerifyPhone';
 import { vendorApi, VendorProfile, ApiRequestError } from '@/lib/api';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
@@ -22,7 +23,7 @@ const STATUS_BADGE_CLASS: Record<string, string> = {
 };
 
 export default function ProfilePage() {
-  const { user, updateProfile } = useAuth();
+  const { user, updateProfile, refreshUser } = useAuth();
 
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -219,6 +220,7 @@ export default function ProfilePage() {
               placeholder="Optional"
               classNames={{ root: 'w-full' }}
             />
+            <VerifyPhone user={user} phone={phone} onVerified={() => void refreshUser()} />
           </div>
 
           <div>

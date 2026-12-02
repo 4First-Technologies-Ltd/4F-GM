@@ -5,6 +5,7 @@ import { ASSIGNABLE_RIDER } from './fleet';
 import { RIDER_ACTIVE_STATUSES, haversineKm, notifyUsers, riderPayFor, shortId } from './dispatch';
 import { getOrCreateSettings } from './settings';
 import { sendTelegram } from './opsBriefing';
+import { riderJobFilter } from './reviewAccess';
 
 /**
  * Dispatch watcher (rule-based, no LLM), ported from GoBuyMe. Every minute it
@@ -159,7 +160,13 @@ async function collect(now: Date, s: DispatchSettings, riderSharePercent: number
 
   const [pool, riders, vendors, deliveries] = await Promise.all([
     prisma.order.findMany({
-      where: { status: 'ACCEPTED', riderId: null, poolEnteredAt: { gte: lookback, lte: before(s.notifyAfterMin) } },
+      // The app-store demo store's orders are never pushed to real riders (lib/reviewAccess.ts).
+      where: {
+        status: 'ACCEPTED',
+        riderId: null,
+        poolEnteredAt: { gte: lookback, lte: before(s.notifyAfterMin) },
+        AND: [riderJobFilter(false)]
+      },
       select: {
         id: true, consumerId: true, poolEnteredAt: true, deliveryFee: true, supplierName: true,
         vendor: { select: { businessName: true, userId: true } },

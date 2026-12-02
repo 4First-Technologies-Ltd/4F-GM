@@ -7,6 +7,7 @@ import { savedApi, type SavedListingRow } from '@/lib/api';
 import { toCatalogListing } from '@/lib/marketplace';
 import { formatNaira } from '@/lib/format';
 import { SellerMark } from '@/components/marketplace/SellerMark';
+import { MyAlerts } from '@/components/marketplace/MyAlerts';
 
 export default function SavedPage() {
   const [rows, setRows] = useState<SavedListingRow[]>([]);
@@ -136,6 +137,7 @@ export default function SavedPage() {
           ))}
         </ul>
       )}
+      <MyAlerts />
     </div>
   );
 }

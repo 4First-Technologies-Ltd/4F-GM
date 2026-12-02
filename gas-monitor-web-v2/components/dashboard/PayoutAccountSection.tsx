@@ -2,7 +2,9 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { AlertCircle, Check } from 'lucide-react';
-import { bankApi, BankOption, PayoutAccount } from '@/lib/api';
+import { bankApi, BankOption, PayoutAccount, type ReauthProof } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { needsProviderConfirm, ProviderConfirm } from '@/components/auth/ProviderConfirm';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 
@@ -19,6 +21,8 @@ export function PayoutAccountSection() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { user } = useAuth();
+  const viaProvider = !!needsProviderConfirm(user);
 
   useEffect(() => {
     bankApi
@@ -39,14 +43,19 @@ export function PayoutAccountSection() {
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    await saveWith({ password });
+  }
+
+  /** A password, or for Google/Apple-only accounts a fresh sign-in with that provider. */
+  async function saveWith(proof: ReauthProof) {
     setError(null);
     if (!bankCode) return setError('Choose your bank.');
     if (!/^\d{10}$/.test(accountNumber)) return setError('Account number must be 10 digits.');
-    if (!password) return setError('Enter your password to confirm.');
+    if (!viaProvider && !proof.password) return setError('Enter your password to confirm.');
 
     setSaving(true);
     try {
-      setAccount(await bankApi.saveAccount({ bankCode, accountNumber, password }));
+      setAccount(await bankApi.saveAccount({ bankCode, accountNumber, ...proof }));
       setEditing(false);
       setBankCode('');
       setAccountNumber('');
@@ -124,16 +133,20 @@ export function PayoutAccountSection() {
             placeholder="10 digits"
             classNames={{ root: 'w-full' }}
           />
-          <Input
-            label="Your password"
-            id="payout-password"
-            type="password"
-            value={password}
-            onChange={setPassword}
-            error={false}
-            placeholder="To confirm it is you"
-            classNames={{ root: 'w-full' }}
-          />
+          {viaProvider && user ? (
+            <ProviderConfirm user={user} onProof={saveWith} onError={setError} disabled={saving} />
+          ) : (
+            <Input
+              label="Your password"
+              id="payout-password"
+              type="password"
+              value={password}
+              onChange={setPassword}
+              error={false}
+              placeholder="To confirm it is you"
+              classNames={{ root: 'w-full' }}
+            />
+          )}
 
           {error && (
             <div
@@ -146,9 +159,11 @@ export function PayoutAccountSection() {
           )}
 
           <div className="flex items-center gap-2 pt-2">
-            <Button type="submit" variant="primary" size="sm" disabled={saving}>
-              {saving ? 'Checking account…' : 'Save account'}
-            </Button>
+            {!viaProvider && (
+              <Button type="submit" variant="primary" size="sm" disabled={saving}>
+                {saving ? 'Checking account…' : 'Save account'}
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"

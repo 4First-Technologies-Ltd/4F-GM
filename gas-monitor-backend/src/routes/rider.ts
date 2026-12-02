@@ -8,6 +8,10 @@ import { claimFleetInvite, effectiveRiderStatus } from '../lib/fleet';
 import type { Prisma } from '@prisma/client';
 import { getOrCreateSettings } from '../lib/settings';
 import { safeEqual } from '../lib/security';
+import { isReviewer, riderJobFilter } from '../lib/reviewAccess';
+import { riderRating } from '../lib/reviews';
+import { ChatError, listMessages, messageSchema, sendMessage } from '../lib/orderChat';
+import { chatLimiter } from '../lib/security';
 import {
   PIN_LOCK_MS,
   PIN_MAX_ATTEMPTS,
@@ -161,7 +165,9 @@ router.get(
       include: {
         consumer: { select: { id: true, name: true, email: true, phone: true } },
         vendor: { select: { id: true, businessName: true, businessAddress: true, phone: true } },
-        branch: { select: { id: true, name: true, address: true, phone: true, lat: true, lng: true } }
+        branch: { select: { id: true, name: true, address: true, phone: true, lat: true, lng: true } },
+        // What to collect at the pickup.
+        items: { select: { label: true, quantity: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { assignedAt: 'desc' }
     });
@@ -199,7 +205,12 @@ router.patch(
 
     const updated = await prisma.riderProfile.update({
       where: { id: profileId },
-      data: { isOnline: online, lastSeenAt: new Date(), ...(lat != null && lng != null ? { lat, lng } : {}) },
+      // Going offline forgets where the rider is (NDPA: only kept while it is needed for job alerts).
+      data: {
+        isOnline: online,
+        lastSeenAt: new Date(),
+        ...(online ? (lat != null && lng != null ? { lat, lng } : {}) : { lat: null, lng: null })
+      },
       select: { isOnline: true, lastSeenAt: true }
     });
     return res.json(updated);
@@ -256,7 +267,7 @@ router.get(
 
     const [orders, settings] = await Promise.all([
       prisma.order.findMany({
-        where: { ...POOL_WHERE, ...notOwn(req.user!.sub) },
+        where: { ...POOL_WHERE, ...notOwn(req.user!.sub), AND: [riderJobFilter(await isReviewer(req.user!.sub))] },
         select: {
           id: true,
           supplierName: true,
@@ -317,12 +328,13 @@ router.post(
     }
 
     const id = req.params.id;
+    const reviewer = await isReviewer(req.user!.sub);
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM rider_profiles WHERE id = ${profile.id} FOR UPDATE`;
       const busy = await tx.order.count({ where: { riderId: profile.id, status: { in: RIDER_ACTIVE_STATUSES } } });
       if (busy > 0) return 'BUSY' as const;
       const { count } = await tx.order.updateMany({
-        where: { id, ...POOL_WHERE, ...notOwn(req.user!.sub) },
+        where: { id, ...POOL_WHERE, ...notOwn(req.user!.sub), AND: [riderJobFilter(reviewer)] },
         data: { riderId: profile.id, assignedAt: new Date() }
       });
       return count > 0 ? ('CLAIMED' as const) : ('GONE' as const);
@@ -479,6 +491,47 @@ router.patch(
 
     const updated = await prisma.order.findUnique({ where: { id } });
     return res.json({ order: updated && hidePin(updated) });
+  })
+);
+
+// The rider's average rating from customers (riders do not see individual comments).
+router.get(
+  '/reviews',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const profile = await prisma.riderProfile.findUnique({ where: { userId: req.user!.sub }, select: { id: true } });
+    if (!profile) return res.status(404).json({ error: 'Rider profile not found' });
+    return res.json({ rating: await riderRating(profile.id) });
+  })
+);
+
+// Chat with the customer while the rider has the order (lib/orderChat.ts).
+router.get(
+  '/orders/:id/messages',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    try {
+      return res.json(await listMessages(req.params.id, req.user!.sub, 'RIDER'));
+    } catch (err) {
+      if (err instanceof ChatError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  })
+);
+
+router.post(
+  '/orders/:id/messages',
+  requireAuth,
+  chatLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = messageSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    try {
+      return res.status(201).json({ message: await sendMessage(req.params.id, req.user!.sub, 'RIDER', parsed.data.body) });
+    } catch (err) {
+      if (err instanceof ChatError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
   })
 );
 

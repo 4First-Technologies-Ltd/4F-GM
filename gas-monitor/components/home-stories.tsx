@@ -5,11 +5,14 @@ import type { MarketplaceListing } from '@/lib/api';
 import {
   SAFETY_TIPS,
   SAVING_TIPS,
-  dealsOf,
+  GAS_TYPE_NAME,
+  bestPricesOf,
   loadSeen,
   newestOf,
   saveSeen,
   storySignature,
+  type BestPrice,
+  type ListingGasType,
   type StoryId,
 } from '@/lib/homeContent';
 
@@ -27,7 +30,7 @@ const C = {
 type IconName = React.ComponentProps<typeof IconSymbol>['name'];
 
 const STORIES: { id: StoryId; label: string; icon: IconName; title: string }[] = [
-  { id: 'deals', label: 'Deals', icon: 'tag.fill', title: 'Best prices right now' },
+  { id: 'deals', label: 'Best Prices', icon: 'tag.fill', title: 'Best prices right now' },
   { id: 'safety', label: 'Safety', icon: 'shield.fill', title: 'Gas safety' },
   { id: 'tips', label: 'Tips', icon: 'lightbulb.fill', title: 'Make your gas last' },
   { id: 'rewards', label: 'Rewards', icon: 'star.fill', title: 'Rewards' },
@@ -43,10 +46,13 @@ const naira = (n: number) => `₦${Math.round(n).toString().replace(/\B(?=(\d{3}
 export function HomeStories({
   listings,
   onOrder,
+  onShopGasType,
 }: {
   listings: MarketplaceListing[] | null;
-  /** Opens the order form for a listing from Deals or New. */
+  /** Opens the order form for a listing from New. */
   onOrder: (listingId: string) => void;
+  /** Opens the supplier list filtered to a gas type, from Best Prices. */
+  onShopGasType: (gasType: ListingGasType) => void;
 }) {
   const [open, setOpen] = useState<StoryId | null>(null);
   const [seen, setSeen] = useState<Record<string, string>>({});
@@ -85,7 +91,7 @@ export function HomeStories({
               <View style={[s.circle, { borderColor: fresh ? C.accent : C.border }]}>
                 <IconSymbol name={st.icon} size={22} color={fresh ? C.accent : C.muted} />
               </View>
-              <Text style={[s.label, !fresh && { color: C.muted }]}>{st.label}</Text>
+              <Text style={[s.label, !fresh && { color: C.muted }]} numberOfLines={1}>{st.label}</Text>
             </TouchableOpacity>
           );
         })}
@@ -98,11 +104,9 @@ export function HomeStories({
             <Text style={s.sheetTitle}>{story?.title}</Text>
             <ScrollView style={{ maxHeight: 440 }} showsVerticalScrollIndicator={false}>
               {open === 'deals' && (
-                <Listings
-                  items={dealsOf(listings ?? [])}
-                  empty="No deals right now. Check back soon."
-                  note={(l) => `${naira(l.pricePerKg)} / kg`}
-                  onOrder={(id) => { setOpen(null); onOrder(id); }}
+                <BestPrices
+                  items={bestPricesOf(listings ?? [])}
+                  onShop={(t) => { setOpen(null); onShopGasType(t); }}
                 />
               )}
               {open === 'new' && (
@@ -161,6 +165,32 @@ function Listings({
   );
 }
 
+/** Lowest price per gas type. No supplier names: "Order now" opens the suppliers for that gas. */
+function BestPrices({ items, onShop }: { items: BestPrice[]; onShop: (t: ListingGasType) => void }) {
+  if (items.length === 0) return <Text style={s.empty}>No prices to show right now. Check back soon.</Text>;
+  return (
+    <View style={{ gap: 10 }}>
+      {items.map((b) => (
+        <View key={b.gasType} style={s.listing}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.listingName} numberOfLines={1}>{GAS_TYPE_NAME[b.gasType]}</Text>
+            <Text style={s.listingNote}>From {naira(b.pricePerKg)} / kg</Text>
+          </View>
+          <TouchableOpacity
+            style={s.orderBtn}
+            onPress={() => onShop(b.gasType)}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Order ${GAS_TYPE_NAME[b.gasType]} now`}
+          >
+            <Text style={s.orderBtnText}>Order now</Text>
+          </TouchableOpacity>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 function TipList({ tips }: { tips: { title: string; body: string }[] }) {
   return (
     <View style={{ gap: 12 }}>
@@ -176,7 +206,7 @@ function TipList({ tips }: { tips: { title: string; body: string }[] }) {
 
 const s = StyleSheet.create({
   row: { gap: 14, paddingHorizontal: 16, paddingVertical: 2 },
-  item: { alignItems: 'center', gap: 5, width: 60 },
+  item: { alignItems: 'center', gap: 5, width: 66 },
   circle: {
     width: 56, height: 56, borderRadius: 28, borderWidth: 2, backgroundColor: C.card,
     alignItems: 'center', justifyContent: 'center',

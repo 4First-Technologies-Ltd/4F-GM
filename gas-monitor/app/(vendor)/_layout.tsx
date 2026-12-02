@@ -68,6 +68,8 @@ export default function VendorLayout() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeRoute, setActiveRoute] = useState<string>('index');
   const [businessName, setBusinessName] = useState('Your Business');
+  // Billing is for subscription businesses; gas vendors pay commission (see Earnings).
+  const [subscriptionBilled, setSubscriptionBilled] = useState(false);
   const [switchOpen, setSwitchOpen] = useState(false);
   const canSwitchRole = useCanSwitchRole();
   const { width: winW } = useWindowDimensions();
@@ -77,8 +79,9 @@ export default function VendorLayout() {
   const backdropOpacity = useRef(new Animated.Value(0)).current;
 
   React.useEffect(() => {
-    getSavedUser<{ name?: string }>().then((u) => {
+    getSavedUser<{ name?: string; vendorBillingModel?: string }>().then((u) => {
       if (u?.name) setBusinessName(u.name);
+      setSubscriptionBilled(u?.vendorBillingModel === 'SUBSCRIPTION');
     });
   }, []);
 
@@ -187,11 +190,25 @@ export default function VendorLayout() {
                 onPress={() => navigate('listings')}
               />
               <NavItem
+                icon="wrench.and.screwdriver.fill"
+                label="Services"
+                active={activeRoute === 'services'}
+                onPress={() => navigate('services')}
+              />
+              <NavItem
                 icon="chart.bar.fill"
                 label="Earnings"
                 active={activeRoute === 'earnings'}
                 onPress={() => navigate('earnings')}
               />
+              {subscriptionBilled && (
+                <NavItem
+                  icon="creditcard.fill"
+                  label="Billing"
+                  active={activeRoute === 'billing'}
+                  onPress={() => navigate('billing')}
+                />
+              )}
               <NavItem
                 icon="chart.line.uptrend.xyaxis"
                 label="Analytics"

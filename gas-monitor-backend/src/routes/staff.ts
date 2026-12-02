@@ -77,6 +77,8 @@ router.get(
         phone: true,
         isActive: true,
         suspendedAt: true,
+        acceptingOrders: true,
+        openingHours: true,
         vendor: { select: { businessName: true } }
       },
       orderBy: { name: 'asc' }
@@ -98,7 +100,8 @@ router.get(
         consumer: { select: { id: true, name: true, phone: true } },
         listing: { select: { id: true, gasType: true, customName: true } },
         rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
-        branch: { select: { id: true, name: true } }
+        branch: { select: { id: true, name: true } },
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { createdAt: 'desc' },
       take: 200
@@ -179,6 +182,25 @@ router.patch(
       data: { inStock: result.data.inStock }
     });
     return res.json({ listing: updated });
+  })
+);
+
+// The "pause orders" switch for a branch the manager runs (a busy day, no gas left,
+// closing early). Hours themselves stay with the owner.
+const pauseSchema = z.object({ acceptingOrders: z.boolean() });
+
+router.patch(
+  '/branches/:id/accepting',
+  asyncHandler(async (req, res) => {
+    const result = pauseSchema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    if (!(req.managerBranchIds ?? []).includes(req.params.id)) return res.status(404).json({ error: 'Branch not found' });
+    const branch = await prisma.branch.update({
+      where: { id: req.params.id },
+      data: { acceptingOrders: result.data.acceptingOrders },
+      select: { id: true, acceptingOrders: true }
+    });
+    return res.json({ branch });
   })
 );
 

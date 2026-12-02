@@ -17,6 +17,25 @@ import { getAccessToken } from './storage';
  */
 
 const ANON_KEY = '4fg_anon_id';
+/** Set to '1' when the person switched usage analytics off (Privacy & data screen). */
+const OFF_KEY = '4fg_analytics_off';
+let disabled = false;
+// Read once at startup; events queued in the first moment are dropped at flush if it turns out to be off.
+SecureStore.getItemAsync(OFF_KEY).then((v) => { disabled = v === '1'; if (disabled) queue = []; }).catch(() => {});
+
+/** Switch usage analytics on or off on this phone. The account setting is saved separately (analyticsOptIn). */
+export async function setAnalyticsEnabled(enabled: boolean): Promise<void> {
+  disabled = !enabled;
+  if (disabled) queue = [];
+  try {
+    if (enabled) await SecureStore.deleteItemAsync(OFF_KEY);
+    else await SecureStore.setItemAsync(OFF_KEY, '1');
+  } catch {
+    // The account setting still stops the server from storing events.
+  }
+}
+
+export const analyticsEnabled = () => !disabled;
 const FLUSH_EVERY_MS = 15_000;
 const FLUSH_AT = 10;
 const MAX_QUEUE = 100;
@@ -58,6 +77,7 @@ async function getAnonymousId(): Promise<string> {
 }
 
 export async function flushEvents(): Promise<void> {
+  if (disabled) { queue = []; return; }
   if (flushing || queue.length === 0) return;
   flushing = true;
   const batch = queue.slice(0, MAX_PER_REQUEST);
@@ -97,6 +117,7 @@ function start() {
 
 export function track(name: string, properties?: Record<string, unknown>, screen?: string): void {
   try {
+    if (disabled) return;
     start();
     if (queue.length >= MAX_QUEUE) queue.shift();
     queue.push({ name, screen, properties, occurredAt: new Date().toISOString() });

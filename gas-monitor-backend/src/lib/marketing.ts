@@ -24,12 +24,12 @@ export const segmentFilterSchema = z.object({
 export type SegmentFilter = z.infer<typeof segmentFilterSchema>;
 
 /**
- * Who a filter matches. Always restricted to verified, non-suspended accounts:
- * an unverified address is unproven, and a suspended account should not be
- * marketed to. Suppressed addresses are removed separately (see `resolveAudience`).
+ * Who a filter matches. Always restricted to verified, non-suspended accounts that
+ * agreed to marketing (`marketingOptIn`, NDPA): an unverified address is unproven,
+ * and a suspended account should not be marketed to. Suppressed addresses are removed separately (see `resolveAudience`).
  */
 export function audienceWhere(filter: SegmentFilter): Prisma.UserWhereInput {
-  const and: Prisma.UserWhereInput[] = [{ emailVerified: true }, { isSuspended: false }];
+  const and: Prisma.UserWhereInput[] = [{ emailVerified: true }, { isSuspended: false }, { marketingOptIn: true }];
 
   if (filter.roles.length) and.push({ role: { in: filter.roles } });
   if (filter.vendorStatus) {

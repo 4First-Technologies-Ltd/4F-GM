@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
 import { staffApi, ManagerOrder, StaffBranch } from '@/lib/api';
 import { AcceptRejectActions } from '@/components/accept-reject-actions';
+import { orderLabel } from '@/lib/orderLabel';
 
 const C = {
   bg: '#EDF7ED', card: '#FFFFFF', surface: '#F5FBF5', border: '#E0EEE0', text: '#1A2E1A',
@@ -77,7 +78,7 @@ export default function ManagerOrdersScreen() {
             <Text style={[s.pillText, o.status === 'CANCELLED' && { color: C.red }]}>{STATUS_LABEL[o.status]}</Text>
           </View>
         </View>
-        <Text style={s.line}>{o.quantity} × {o.cylinderSize} · ₦{o.totalAmount.toLocaleString()}</Text>
+        <Text style={s.line}>{orderLabel(o)} · ₦{o.totalAmount.toLocaleString()}</Text>
         {branches.length > 1 && !!o.branch && <Text style={s.muted}>{o.branch.name}</Text>}
         <Text style={s.line}>{o.consumer.name}</Text>
         {!!o.consumer.phone && (

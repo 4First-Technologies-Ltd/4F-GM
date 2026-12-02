@@ -6,6 +6,7 @@ import { staffApi, type ManagerOrder, type StaffBranch } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
 import { RIDER_STATUS_BADGE, RIDER_STATUS_LABEL, orderRef } from '@/lib/rider';
 import { AcceptRejectActions } from '@/components/orders/AcceptRejectActions';
+import { orderLabel } from '@/lib/order-label';
 
 /** Unpaid (PENDING) orders never appear: payment confirms them, not a manager. */
 const isActive = (o: ManagerOrder) => o.status === 'CONFIRMED' || o.status === 'ACCEPTED' || o.status === 'OUT_FOR_DELIVERY';
@@ -57,7 +58,7 @@ export function ManagerOrders() {
         </span>
       </div>
       <p className="mt-1 text-sm text-foreground">
-        {o.quantity} × {o.cylinderSize} · {formatNaira(o.totalAmount)}
+        {orderLabel(o)} · {formatNaira(o.totalAmount)}
       </p>
       {multi && o.branch && <p className="text-xs text-muted-foreground">{o.branch.name}</p>}
       <p className="mt-1 text-sm text-foreground">{o.consumer.name}</p>

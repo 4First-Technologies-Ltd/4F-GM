@@ -5,6 +5,7 @@ import { useAuth } from '@/lib/auth-context';
 import { Menu } from 'lucide-react';
 import NotificationBell from '@/components/dashboard/NotificationBell';
 import { ThemeToggle } from '@/components/site/ThemeToggle';
+import { CartButton } from '@/components/site/CartButton';
 
 const TITLES: Record<string, string> = {
   '/dashboard': 'Overview',
@@ -54,6 +55,7 @@ export default function Topbar({ onMenuClick }: { onMenuClick: () => void }) {
         {/* Actions */}
         <div className="flex items-center gap-2 md:gap-4">
           <ThemeToggle />
+          {user?.role === 'CONSUMER' && <CartButton />}
           <NotificationBell />
           {user && (
             <span className="text-xs md:text-sm font-medium text-muted-foreground px-2">

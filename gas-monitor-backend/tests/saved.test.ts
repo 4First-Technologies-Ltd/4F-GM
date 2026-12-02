@@ -72,7 +72,12 @@ describe('saving', () => {
     await call('/saved/l1', 'PUT');
     const where = db.gasListing.findFirst.mock.calls[0][0].where;
     expect(where.id).toBe('l1');
-    expect(where.vendor).toEqual({ status: 'APPROVED', user: { isSuspended: false } });
+    expect(where.vendor).toEqual({
+      status: 'APPROVED',
+      user: { isSuspended: false },
+      // and on commission, or with a subscription in force (lib/billing.ts)
+      OR: [{ billingModel: 'COMMISSION' }, { subscription: { accessUntil: { gt: expect.any(Date) } } }]
+    });
     expect(where.OR).toBeDefined();
   });
 
@@ -133,7 +138,12 @@ describe('reading', () => {
 
     const args = db.savedListing.findMany.mock.calls[0][0];
     expect(args.where.userId).toBe('u1');
-    expect(args.where.listing.vendor).toEqual({ status: 'APPROVED', user: { isSuspended: false } });
+    expect(args.where.listing.vendor).toEqual({
+      status: 'APPROVED',
+      user: { isSuspended: false },
+      // and on commission, or with a subscription in force (lib/billing.ts)
+      OR: [{ billingModel: 'COMMISSION' }, { subscription: { accessUntil: { gt: expect.any(Date) } } }]
+    });
     expect(args.orderBy).toEqual({ createdAt: 'desc' });
   });
 

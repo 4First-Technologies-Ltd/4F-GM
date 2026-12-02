@@ -24,13 +24,14 @@ const COPY: Record<OtpEmailPurpose, { subject: string; heading: string; body: st
   }
 };
 
-export async function sendOtpEmail(to: string, code: string, purpose: OtpEmailPurpose): Promise<void> {
+/** Returns whether the email was handed to Resend (false = not configured or refused). */
+export async function sendOtpEmail(to: string, code: string, purpose: OtpEmailPurpose): Promise<boolean> {
   const { subject, heading, body } = COPY[purpose];
   const resend = getClient();
 
   if (!resend) {
     console.warn(`[email] RESEND_API_KEY not set — ${purpose} OTP for ${to}: ${code}`);
-    return;
+    return false;
   }
 
   const { error } = await resend.emails.send({
@@ -50,7 +51,9 @@ export async function sendOtpEmail(to: string, code: string, purpose: OtpEmailPu
 
   if (error) {
     console.error(`[email] Resend failed to send ${purpose} OTP to ${to}:`, error);
+    return false;
   }
+  return true;
 }
 
 /**
@@ -273,4 +276,78 @@ export async function sendTesterBugUpdateEmail(input: {
     `
   });
   if (error) console.error(`[email] Resend failed to send bug #${input.number} update:`, error);
+}
+
+/**
+ * A paid order is waiting for the vendor to accept it (lib/vendorEscalation.ts, the
+ * urgent step). Goes to the vendor owner. Returns whether Resend took it.
+ */
+export async function sendVendorOrderWaitingEmail(input: {
+  to: string;
+  businessName: string;
+  orderRef: string;
+  minutesWaiting: number;
+  cancelInMinutes: number | null;
+}): Promise<boolean> {
+  const resend = getClient();
+  if (!resend) {
+    console.warn(`[email] RESEND_API_KEY not set — order waiting alert for ${input.to} not sent`);
+    return false;
+  }
+  const link = `${webBase()}/dashboard`;
+  const { error } = await resend.emails.send({
+    from: EMAIL_FROM,
+    to: input.to,
+    subject: `Urgent: order ${input.orderRef} is waiting for you to accept it`,
+    html: `
+      <div style="font-family: -apple-system, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px;">
+        <p style="font-size: 13px; font-weight: 700; letter-spacing: 0.5px; color: #2d7450; text-transform: uppercase; margin: 0 0 24px;">4FG Smart Gas Monitor</p>
+        <h1 style="font-size: 20px; margin: 0 0 12px;">A customer has paid and is waiting</h1>
+        <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 24px;">
+          Order <strong>${escapeHtml(input.orderRef)}</strong> for ${escapeHtml(input.businessName)} was paid ${input.minutesWaiting} minutes ago
+          and has not been accepted yet. Accept it so a rider can collect it, or reject it if you cannot fill it.
+          ${input.cancelInMinutes ? `If nobody accepts it within ${input.cancelInMinutes} more minutes, it will be cancelled and the customer refunded.` : ''}
+        </p>
+        <p style="margin: 0 0 24px;">
+          <a href="${escapeHtml(link)}" style="display: inline-block; background: #2d7450; color: #fff; text-decoration: none; font-weight: 700; padding: 12px 22px; border-radius: 8px;">Open your orders</a>
+        </p>
+      </div>
+    `
+  });
+  if (error) {
+    console.error(`[email] Resend failed to send an order waiting alert to ${input.to}:`, error);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Subscription billing notice to a business owner (lib/subscriptions.ts): trial ending,
+ * renewal coming, payment failed, subscription ended. Returns whether Resend took it.
+ */
+export async function sendBillingEmail(input: { to: string; subject: string; heading: string; body: string }): Promise<boolean> {
+  const resend = getClient();
+  if (!resend) {
+    console.warn(`[email] RESEND_API_KEY not set — billing email "${input.subject}" for ${input.to} not sent`);
+    return false;
+  }
+  const link = `${webBase()}/dashboard/billing`;
+  const { error } = await resend.emails.send({
+    from: EMAIL_FROM,
+    to: input.to,
+    subject: input.subject,
+    html: `
+      <div style="font-family: -apple-system, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px;">
+        <p style="font-size: 13px; font-weight: 700; letter-spacing: 0.5px; color: #2d7450; text-transform: uppercase; margin: 0 0 24px;">4FG Smart Gas Monitor</p>
+        <h1 style="font-size: 20px; margin: 0 0 12px;">${escapeHtml(input.heading)}</h1>
+        <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 24px;">${escapeHtml(input.body)}</p>
+        <p style="margin: 0;"><a href="${escapeHtml(link)}" style="display: inline-block; background: #2d7450; color: #fff; text-decoration: none; font-weight: 700; padding: 12px 22px; border-radius: 8px;">Open billing</a></p>
+      </div>
+    `
+  });
+  if (error) {
+    console.error(`[email] Resend failed to send billing email to ${input.to}:`, error);
+    return false;
+  }
+  return true;
 }

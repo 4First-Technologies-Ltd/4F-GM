@@ -1,5 +1,12 @@
 import crypto from 'crypto';
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /**
@@ -112,8 +119,9 @@ export const ALLOWED_IMAGE_TYPES: Record<string, string> = {
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /** `avatar` keys are under the user id; `logo` and `listing` under the vendor profile id. */
-export type ImageKind = 'logo' | 'listing' | 'avatar';
-const IMAGE_FOLDER: Record<ImageKind, string> = { logo: 'vendor-logos', listing: 'listing-images', avatar: 'avatars' };
+export type ImageKind = 'logo' | 'listing' | 'avatar' | 'banner';
+/** `banner`: marketplace banners uploaded by admins (owner id "admin"). */
+const IMAGE_FOLDER: Record<ImageKind, string> = { logo: 'vendor-logos', listing: 'listing-images', avatar: 'avatars', banner: 'marketplace-banners' };
 
 export function publicStorageConfigured(): boolean {
   return Boolean(storageConfigured() && process.env.R2_PUBLIC_BUCKET && process.env.R2_PUBLIC_URL);
@@ -205,4 +213,32 @@ export const evidencePrefix = (testerId: string) => `bug-evidence/${testerId}/`;
 /** Keys are generated here, never taken from the client. */
 export function newEvidenceKey(testerId: string, contentType: string): string {
   return `${evidencePrefix(testerId)}${crypto.randomUUID()}.${ALLOWED_EVIDENCE_TYPES[contentType]}`;
+}
+
+// ── Listing (for the nightly unused-upload sweep, lib/storageSweep.ts) ────────
+
+export interface StoredObject {
+  key: string;
+  lastModified: Date;
+  size: number;
+}
+
+/** Every object under a prefix in the public or private bucket. */
+export async function listObjects(which: 'public' | 'private', prefix: string): Promise<StoredObject[]> {
+  const out: StoredObject[] = [];
+  let token: string | undefined;
+  do {
+    const page = await r2().send(
+      new ListObjectsV2Command({ Bucket: which === 'public' ? publicBucket() : bucket(), Prefix: prefix, ContinuationToken: token })
+    );
+    for (const o of page.Contents ?? []) {
+      if (o.Key && o.LastModified) out.push({ key: o.Key, lastModified: o.LastModified, size: o.Size ?? 0 });
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return out;
+}
+
+export async function deleteFrom(which: 'public' | 'private', key: string): Promise<void> {
+  await r2().send(new DeleteObjectCommand({ Bucket: which === 'public' ? publicBucket() : bucket(), Key: key }));
 }

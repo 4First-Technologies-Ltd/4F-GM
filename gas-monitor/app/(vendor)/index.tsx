@@ -9,9 +9,11 @@ import { useFocusEffect } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { vendorApi, VendorOrder, OrderStatus, Branch } from '@/lib/api';
 import { ApprovalBanner } from '@/components/approval-banner';
+import { BillingBanner } from '@/components/billing-banner';
 import { NotificationBell } from '@/components/notification-bell';
 import { AcceptRejectActions } from '@/components/accept-reject-actions';
 import { useDrawer } from './_layout';
+import { orderLabel } from '@/lib/orderLabel';
 
 const C = {
   bg: '#EDF7ED',
@@ -105,7 +107,7 @@ function OrderCard({
       <View style={oc.row}>
         <IconSymbol name="flame.fill" size={14} color={C.muted} />
         <Text style={oc.rowText}>
-          {gasLabel} · {order.cylinderSize} × {order.quantity}
+          {gasLabel} · {orderLabel(order)}
         </Text>
       </View>
 
@@ -222,6 +224,7 @@ export default function VendorOrdersScreen() {
       </View>
 
       <ApprovalBanner kind="vendor" />
+      <BillingBanner />
 
       {/* Branch pills (only when the vendor has more than one branch) */}
       {branches.length > 1 && (

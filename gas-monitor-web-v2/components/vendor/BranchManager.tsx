@@ -2,7 +2,8 @@
 
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertCircle, MapPin } from 'lucide-react';
-import { vendorApi, type Branch, type BranchInput, type StaffMember } from '@/lib/api';
+import { vendorApi, type Branch, type BranchInput, type OpeningHours, type StaffMember } from '@/lib/api';
+import { OpeningHoursEditor, WEEK } from './OpeningHoursEditor';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { StateCityFields } from './StateCityFields';
@@ -153,6 +154,20 @@ function BranchManagers({ branchId }: { branchId: string }) {
  * of each. The cap comes from the vendor's plan; a branch an admin suspended
  * cannot be reopened or promoted by the vendor.
  */
+function hoursSummary(h?: OpeningHours | null): string {
+  if (!h) return 'Open all day, every day';
+  const open = WEEK.filter(({ key }) => h[key] !== null);
+  if (open.length === 0) return 'Closed every day';
+  const first = h[open[0].key];
+  const same = first && open.every(({ key }) => {
+    const d = h[key];
+    return d && d.open === first.open && d.close === first.close;
+  });
+  const closed = WEEK.filter(({ key }) => h[key] === null).map((d) => d.label.slice(0, 3));
+  if (same && first) return `${first.open}–${first.close}${closed.length ? ` · closed ${closed.join(', ')}` : ''}`;
+  return `Open ${open.length} day${open.length === 1 ? '' : 's'} a week (see Edit)`;
+}
+
 export function BranchManager() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [max, setMax] = useState(1);
@@ -194,7 +209,14 @@ export function BranchManager() {
   }
 
   function openEdit(b: Branch) {
-    setForm({ name: b.name, address: b.address, phone: b.phone, state: b.state ?? '', city: b.city ?? '' });
+    setForm({
+      name: b.name,
+      address: b.address,
+      phone: b.phone,
+      state: b.state ?? '',
+      city: b.city ?? '',
+      openingHours: b.openingHours ?? null
+    });
     setFormError(null);
     setEditing(b.id);
   }
@@ -211,7 +233,9 @@ export function BranchManager() {
       address: form.address.trim(),
       phone: form.phone.trim(),
       ...(form.state ? { state: form.state } : {}),
-      ...(form.city?.trim() ? { city: form.city.trim() } : {})
+      ...(form.city?.trim() ? { city: form.city.trim() } : {}),
+      // A new branch with no hours just leaves them out; an edit sends null to clear them.
+      ...(form.openingHours ? { openingHours: form.openingHours } : editing === 'new' ? {} : { openingHours: null })
     };
     setSaving(true);
     try {
@@ -223,6 +247,19 @@ export function BranchManager() {
       setFormError(err instanceof Error ? err.message : 'Could not save the branch.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function setAccepting(b: Branch, accepting: boolean) {
+    setBusyId(b.id);
+    setError(null);
+    try {
+      await vendorApi.setBranchAccepting(b.id, accepting);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the branch.');
+    } finally {
+      setBusyId(null);
     }
   }
 
@@ -312,6 +349,11 @@ export function BranchManager() {
             placeholder="0801 234 5678"
             classNames={{ root: 'w-full' }}
           />
+          <OpeningHoursEditor
+            value={form.openingHours ?? null}
+            onChange={(v) => setForm((f) => ({ ...f, openingHours: v }))}
+            disabled={saving}
+          />
           {formError && (
             <p className="text-sm text-destructive" role="alert">
               {formError}
@@ -360,6 +402,20 @@ export function BranchManager() {
               <p className="text-sm text-muted-foreground">{[b.city, b.state].filter(Boolean).join(', ')}</p>
             )}
             <p className="text-sm text-muted-foreground">{b.phone}</p>
+            <p className="text-sm text-muted-foreground">{hoursSummary(b.openingHours)}</p>
+            {b.isActive && !suspended && (
+              <label className="mt-2 flex w-fit items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={b.acceptingOrders !== false}
+                  disabled={busyId === b.id}
+                  onChange={(e) => setAccepting(b, e.target.checked)}
+                />
+                <span className={b.acceptingOrders === false ? 'font-medium text-amber-700' : 'text-foreground'}>
+                  {b.acceptingOrders === false ? 'Orders paused: customers cannot order from this branch' : 'Taking orders'}
+                </span>
+              </label>
+            )}
             {suspended && (
               <p className="mt-2 text-sm text-destructive">
                 Suspended by 4FG{b.suspendedReason ? `: ${b.suspendedReason}` : ''}. Contact support to have it

@@ -3,6 +3,8 @@ import { randomBytes } from 'crypto';
 import type { Prisma, User } from '@prisma/client';
 import { prisma } from './prisma';
 import { deleteDocument, deleteImage } from './storage';
+import { confirmIdentity, type ReauthProof } from './reauth';
+import { revokeAppleGrant } from './socialAuth';
 
 /** Orders a paid customer is still waiting on. */
 const IN_FLIGHT = ['CONFIRMED', 'ACCEPTED', 'OUT_FOR_DELIVERY'] as const;
@@ -30,15 +32,22 @@ async function blocker(user: User, byAdmin = false): Promise<DeletionBlocked | n
   // Anyone may also have bought gas, whatever their role.
   const open = await prisma.order.count({ where: { consumerId: user.id, status: { in: [...CONSUMER_OPEN] } } });
   if (open > 0) return new DeletionBlocked(say('You have an order in progress. Delete your account once it is complete.', 'This account has an order in progress as a customer. Wait until it is complete.'));
+  // A paid service visit still to happen, booked as a customer (lib/services.ts).
+  const visits = await prisma.serviceRequest.count({ where: { customerId: user.id, status: { in: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'] } } });
+  if (visits > 0) return new DeletionBlocked(say('You have a service visit booked. Delete your account once it is done or cancelled.', 'This account has a service visit booked as a customer. Wait until it is done or cancelled.'));
 
   // Every profile the account holds is closed, whatever role it signed up as.
   {
     const vendor = await prisma.vendorProfile.findUnique({ where: { userId: user.id }, select: { id: true } });
     if (vendor) {
-      const [orders, earnings] = await Promise.all([
+      const [orders, earnings, bookings] = await Promise.all([
         prisma.order.count({ where: { vendorId: vendor.id, status: { in: [...IN_FLIGHT] } } }),
-        prisma.earning.count({ where: { vendorId: vendor.id, status: { in: ['AVAILABLE', 'IN_PAYOUT'] } } })
+        prisma.earning.count({ where: { vendorId: vendor.id, status: { in: ['AVAILABLE', 'IN_PAYOUT'] } } }),
+        prisma.serviceRequest.count({ where: { vendorId: vendor.id, status: { in: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'] } } })
       ]);
+      if (bookings > 0) {
+        return new DeletionBlocked(say('You have paid service visits still to do. Complete or cancel them first.', 'This business has paid service visits still to do. Wait until they are completed or cancelled.'));
+      }
       if (orders > 0) {
         return new DeletionBlocked(say('You have paid orders still to deliver. Complete or hand them over first.', 'This vendor has paid orders still to deliver. Wait until they are delivered or cancelled.'));
       }
@@ -81,8 +90,11 @@ async function blocker(user: User, byAdmin = false): Promise<DeletionBlocked | n
  * KYC documents, bank details and photos are removed, and the account is
  * suspended so its listings leave the marketplace and it can never sign in again.
  */
-export async function eraseAccount(user: User, password: string): Promise<void> {
-  if (!(await bcrypt.compare(password, user.password))) throw new DeletionBlocked('Incorrect password', 403);
+export async function eraseAccount(user: User, proof: ReauthProof | string): Promise<void> {
+  const p = typeof proof === 'string' ? { password: proof } : proof;
+  if (!(await confirmIdentity(user, p))) {
+    throw new DeletionBlocked(p.password ? 'Incorrect password' : 'Could not confirm it is you. Please try again.', 403);
+  }
   const blocked = await blocker(user);
   if (blocked) throw blocked;
   await anonymise(user);
@@ -115,6 +127,11 @@ async function anonymise(user: User): Promise<void> {
     prisma.address.deleteMany({ where: { userId: user.id } }),
     prisma.cylinderProfile.deleteMany({ where: { userId: user.id } }),
     prisma.savedListing.deleteMany({ where: { userId: user.id } }),
+    prisma.orderMessage.deleteMany({ where: { senderId: user.id } }),
+    // Ratings stay (they are part of the supplier's average) but lose the free text, which may identify the person.
+    prisma.review.updateMany({ where: { consumerId: user.id }, data: { comment: null } }),
+    prisma.productReview.updateMany({ where: { consumerId: user.id }, data: { comment: null } }),
+    prisma.listingAlert.deleteMany({ where: { userId: user.id } }),
     prisma.marketingSuppression.upsert({
       where: { email },
       create: { email, reason: 'account_deleted' },
@@ -126,16 +143,22 @@ async function anonymise(user: User): Promise<void> {
   {
     const vendor = await prisma.vendorProfile.findUnique({
       where: { userId: user.id },
-      include: { documents: { select: { url: true } }, listings: { select: { imageKey: true } } }
+      include: { documents: { select: { url: true } }, listings: { select: { imageKey: true, imageKeys: true } } }
     });
     if (vendor) {
       documentKeys.push(...vendor.documents.map((d) => d.url));
-      imageKeys.push(...vendor.listings.flatMap((l) => (l.imageKey ? [l.imageKey] : [])));
+      imageKeys.push(...vendor.listings.flatMap((l) => [...(l.imageKey ? [l.imageKey] : []), ...(l.imageKeys ?? [])]));
       if (vendor.logoUrl) imageKeys.push(vendor.logoUrl);
       ops.push(
         prisma.vendorDocument.deleteMany({ where: { vendorId: vendor.id } }),
         prisma.vendorBankAccount.deleteMany({ where: { vendorId: vendor.id } }),
-        prisma.gasListing.updateMany({ where: { vendorId: vendor.id }, data: { inStock: false, imageKey: null } }),
+        // No more renewals: the saved card is dropped and the subscription ends now.
+        prisma.vendorSubscription.updateMany({
+          where: { vendorId: vendor.id },
+          data: { status: 'EXPIRED', accessUntil: new Date(), cancelAtPeriodEnd: true, authorizationCode: null, cardLast4: null, cardBrand: null, cardExpiry: null }
+        }),
+        prisma.gasListing.updateMany({ where: { vendorId: vendor.id }, data: { inStock: false, imageKey: null, imageKeys: [] } }),
+        prisma.serviceListing.updateMany({ where: { vendorId: vendor.id }, data: { isActive: false, imageKey: null } }),
         prisma.branch.updateMany({ where: { vendorId: vendor.id }, data: { isActive: false } }),
         prisma.branchStaff.updateMany({
           where: { branch: { vendorId: vendor.id } },
@@ -150,6 +173,7 @@ async function anonymise(user: User): Promise<void> {
   // Every profile the account holds is closed, whatever role it signed up as.
   {
     ops.push(
+      prisma.riderBankAccount.deleteMany({ where: { rider: { userId: user.id } } }),
       prisma.riderProfile.updateMany({
         where: { userId: user.id },
         data: {
@@ -206,6 +230,15 @@ async function anonymise(user: User): Promise<void> {
         devicePhone: null,
         avatarUrl: null,
         password: randomPassword,
+        passwordSet: false,
+        googleId: null,
+        appleId: null,
+        appleRefreshToken: null,
+        marketingOptIn: false,
+        marketingConsentAt: null,
+        marketingConsentSource: null,
+        analyticsOptIn: false,
+        lastActiveAt: null,
         isSuspended: true,
         emailVerified: false,
         otpCodeHash: null,
@@ -213,7 +246,12 @@ async function anonymise(user: User): Promise<void> {
         otpExpiresAt: null,
         pushEnabled: false,
         emailNotifEnabled: false,
-        smsAlertsEnabled: false
+        smsAlertsEnabled: false,
+        referralCode: null,
+        freeDeliveryCredits: 0,
+        phoneVerifiedAt: null,
+        pendingPhone: null,
+        phoneOtpHash: null
       }
     })
   );
@@ -221,5 +259,10 @@ async function anonymise(user: User): Promise<void> {
   await prisma.$transaction(ops);
 
   // After commit, best effort: a leftover object is harmless, a failed delete must not undo the erasure.
-  await Promise.all([...documentKeys.map(deleteDocument), ...imageKeys.map(deleteImage)]);
+  // Sign in with Apple accounts also have their Apple grant revoked (App Store 5.1.1(v)).
+  await Promise.all([
+    ...documentKeys.map(deleteDocument),
+    ...imageKeys.map(deleteImage),
+    revokeAppleGrant(user.appleRefreshToken).catch(() => false)
+  ]);
 }

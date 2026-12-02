@@ -5,6 +5,7 @@ import { CheckCircle2, FileText } from "lucide-react";
 import { Button } from "@/components/motion/button/base";
 import { PRIVACY, TERMS, type LegalDoc } from "@/lib/legal";
 import { LegalReader } from "./LegalReader";
+import { setAdultConfirmed, setMarketingOptIn, useConsentChoices } from "@/lib/consent-choices";
 
 type DocKey = "terms" | "privacy";
 
@@ -21,6 +22,7 @@ export function LegalConsent({
   onPrivacyChange,
   invalid,
   disabled,
+  withChoices = true,
 }: {
   termsAccepted: boolean;
   privacyAccepted: boolean;
@@ -29,8 +31,11 @@ export function LegalConsent({
   /** Highlight the control after a submit attempt without both accepted. */
   invalid?: boolean;
   disabled?: boolean;
+  /** The "18 or older" and marketing boxes. Off where they are not recorded (manager invites). */
+  withChoices?: boolean;
 }) {
   const [open, setOpen] = useState<DocKey | null>(null);
+  const choices = useConsentChoices();
 
   const accepted: Record<DocKey, boolean> = {
     terms: termsAccepted,
@@ -104,6 +109,37 @@ export function LegalConsent({
           );
         })}
       </ul>
+
+      {withChoices && (
+        <div className="mt-3 space-y-2 text-sm">
+          <label
+            className={`flex items-center gap-2 rounded-lg px-1 py-1 ${invalid && !choices.adult ? "text-destructive" : "text-foreground"}`}
+          >
+            <input
+              type="checkbox"
+              checked={choices.adult}
+              disabled={disabled}
+              onChange={(e) => setAdultConfirmed(e.target.checked)}
+            />
+            I am 18 or older
+          </label>
+          <label className="flex items-start gap-2 px-1 py-1 text-foreground">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={choices.marketing}
+              disabled={disabled}
+              onChange={(e) => setMarketingOptIn(e.target.checked)}
+            />
+            <span>
+              Send me offers and gas-saving tips
+              <span className="block text-xs text-muted-foreground">
+                Optional. Order and account messages come either way. You can change this in Settings.
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       {(Object.keys(DOCS) as DocKey[]).map((key) => (
         <LegalReader

@@ -62,7 +62,16 @@ const patchSchema = z.object({
   dispatchCancelAfterMin: z.number().int().min(1).max(2880).optional(),
   dispatchRadiusKm: z.number().min(0.5).max(200).optional(),
   dispatchVendorStallMin: z.number().int().min(1).max(1440).optional(),
-  dispatchDeliveryStallMin: z.number().int().min(5).max(2880).optional()
+  dispatchDeliveryStallMin: z.number().int().min(5).max(2880).optional(),
+  // Vendor escalation (lib/vendorEscalation.ts): minutes after payment; 0 turns a step off.
+  vendorReminderAfterMin: z.number().int().min(0).max(240).optional(),
+  vendorUrgentAfterMin: z.number().int().min(0).max(480).optional(),
+  vendorAutoCancelAfterMin: z.number().int().min(0).max(1440).optional(),
+  // Subscription billing (lib/subscriptions.ts): free trial (0 = none) and grace after a failed renewal.
+  subscriptionTrialDays: z.number().int().min(0).max(180).optional(),
+  subscriptionGraceDays: z.number().int().min(0).max(60).optional(),
+  // Platform's cut of a service call-out fee.
+  serviceCalloutCommissionPercent: z.number().min(0).max(100).optional()
 });
 
 router.patch(

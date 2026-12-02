@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { AccessTokenPayload, verifyAccessToken } from '../lib/jwt';
+import { touchActive } from '../lib/activity';
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -21,6 +22,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
 
   try {
     req.user = verifyAccessToken(token);
+    // "Last seen" for the inactivity automation (lib/activity.ts): throttled, never blocks.
+    touchActive(req.user.sub);
     next();
   } catch {
     return res.status(401).json({ error: 'Invalid or expired access token' });

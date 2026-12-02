@@ -47,7 +47,7 @@ describe('payfonte webhook', () => {
     gw.verify.mockResolvedValue({ state: 'paid' });
     expect(await call({ event: 'payment.completed', reference: '4FG-o1' })).toBe(200);
     expect(gw.verify).toHaveBeenCalledWith('4FG-o1', 5000);
-    expect(db.order.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'o1', status: 'PENDING' } }));
+    expect(db.order.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ id: 'o1' }) }));
   });
 
   it('does not trust the payload: unpaid per the gateway means no confirmation', async () => {
@@ -76,7 +76,7 @@ describe('reconcile', () => {
     expect(await reconcilePendingOrders()).toBe(1);
     expect(db.order.updateMany).toHaveBeenCalledTimes(1);
     const where = db.order.findMany.mock.calls[0][0].where;
-    expect(where.status).toBe('PENDING');
+    expect(where.OR).toContainEqual({ status: 'PENDING' });
     expect(where.paymentProvider.in).toEqual(['PAYFONTE', 'MYIMO']);
   });
 });

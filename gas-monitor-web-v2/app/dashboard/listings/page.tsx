@@ -8,6 +8,8 @@ import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { ImageUpload } from '@/components/vendor/ImageUpload';
 import { AlertCircle } from 'lucide-react';
+import { AccessoryForm } from '@/components/vendor/AccessoryForm';
+import { ACCESSORY_CATEGORY_LABEL } from '@/lib/catalog';
 
 const GAS_TYPES: GasType[] = ['COOKING', 'MEDICAL', 'INDUSTRIAL', 'BULK', 'OTHER'];
 const GAS_TYPE_LABEL: Record<GasType, string> = {
@@ -41,6 +43,11 @@ export default function ListingsPage() {
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Gas or accessory. A business billed by subscription sells accessories/services, not gas.
+  const gasAllowed = user?.vendorBillingModel !== 'SUBSCRIPTION';
+  const [addKind, setAddKind] = useState<'GAS' | 'ACCESSORY'>('GAS');
+  const kind = gasAllowed ? addKind : 'ACCESSORY';
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const isVendor = user?.role === 'VENDOR';
 
@@ -152,7 +159,7 @@ export default function ListingsPage() {
   return (
     <div className="grid gap-6 lg:grid-cols-2 max-w-5xl">
       <div className="rounded-2xl bg-card border border-border p-6 md:p-8 h-fit">
-        <h2 className="text-xl font-semibold text-foreground mb-2">Add a listing</h2>
+        <h2 className="text-xl font-semibold text-foreground mb-2">{editingId ? 'Edit accessory' : 'Add a listing'}</h2>
         {notApproved ? (
           <p className="text-sm text-muted-foreground">Your vendor application was not approved, so you cannot add listings. Contact support.</p>
         ) : (
@@ -162,6 +169,41 @@ export default function ListingsPage() {
                 ? 'Customers will see these in the marketplace once your account is approved.'
                 : 'Consumers see these in the marketplace.'}
             </p>
+            {gasAllowed && !editingId && (
+              <div className="mb-5 flex gap-2" role="tablist" aria-label="What are you adding?">
+                {(
+                  [
+                    ['GAS', 'Gas'],
+                    ['ACCESSORY', 'Accessory']
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    role="tab"
+                    aria-selected={addKind === k}
+                    onClick={() => setAddKind(k)}
+                    className={`flex-1 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                      addKind === k ? 'bg-primary text-primary-foreground shadow-sm' : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {kind === 'ACCESSORY' || editingId ? (
+              <AccessoryForm
+                key={editingId ?? 'new'}
+                branches={branches}
+                existing={editingId ? listings.find((l) => l.id === editingId) ?? null : null}
+                onCancel={editingId ? () => setEditingId(null) : undefined}
+                onSaved={(saved) => {
+                  setListings((all) => (all.some((l) => l.id === saved.id) ? all.map((l) => (l.id === saved.id ? saved : l)) : [saved, ...all]));
+                  setEditingId(null);
+                }}
+              />
+            ) : (
             <form onSubmit={handleCreate} noValidate className="space-y-4">
               {branches.length > 1 && (
                 <div>
@@ -299,6 +341,7 @@ export default function ListingsPage() {
                 {submitting ? 'Adding…' : 'Add listing'}
               </Button>
             </form>
+            )}
           </>
         )}
       </div>
@@ -354,12 +397,25 @@ export default function ListingsPage() {
                     <img src={listing.imageUrl} alt="" className="h-14 w-[4.5rem] flex-shrink-0 rounded-lg object-cover" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-foreground">{listing.customName || GAS_TYPE_LABEL[listing.gasType]}</p>
-                    <p className="text-sm text-muted-foreground">
-                      {formatNaira(listing.pricePerKg)}/kg
-                      {listing.cylinderSizes.length > 0 ? ` · ${listing.cylinderSizes.join(', ')}` : ''}
-                      {listing.sellsLoose ? ' · sold loose by kg or amount' : ''}
-                    </p>
+                    {listing.kind === 'ACCESSORY' ? (
+                      <>
+                        <p className="font-medium text-foreground">{listing.title}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {formatNaira(listing.price ?? 0)} each · {ACCESSORY_CATEGORY_LABEL[listing.accessoryCategory ?? 'OTHER']}
+                          {listing.brand ? ` · ${listing.brand}` : ''}
+                          {listing.stockQty != null ? ` · ${listing.stockQty} in stock` : ''}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-medium text-foreground">{listing.customName || GAS_TYPE_LABEL[listing.gasType]}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {formatNaira(listing.pricePerKg)}/kg
+                          {listing.cylinderSizes.length > 0 ? ` · ${listing.cylinderSizes.join(', ')}` : ''}
+                          {listing.sellsLoose ? ' · sold loose by kg or amount' : ''}
+                        </p>
+                      </>
+                    )}
                     {branches.length > 1 && (
                       <p className="text-xs text-muted-foreground">
                         {branches.find((b) => b.id === listing.branchId)?.name}
@@ -375,11 +431,16 @@ export default function ListingsPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {listing.kind === 'ACCESSORY' && (
+                    <Button type="button" variant="secondary" size="sm" onClick={() => setEditingId(listing.id)}>
+                      Edit
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
-                    disabled={busyId === listing.id}
+                    disabled={busyId === listing.id || (listing.kind === 'ACCESSORY' && listing.stockQty === 0 && !listing.inStock)}
                     onClick={() => toggleStock(listing)}
                   >
                     {listing.inStock ? 'Mark out of stock' : 'Mark in stock'}

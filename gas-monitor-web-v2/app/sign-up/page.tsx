@@ -1,18 +1,22 @@
 'use client';
 
-import { Suspense, useState, FormEvent } from 'react';
+import { Suspense, useEffect, useState, FormEvent } from 'react';
 import { isValidRcNumber, RC_NUMBER_HINT } from '@/lib/rcNumber';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { Input } from '@/components/motion/input';
 import { LegalConsent } from '@/components/legal/LegalConsent';
+import { consentChoices, setReferralCode, useConsentChoices } from '@/lib/consent-choices';
+import { SocialSignIn } from '@/components/auth/SocialSignIn';
 import { Button } from '@/components/motion/button/base';
 import { LogoEmblem } from '@/components/site/Logo';
 import { StateCityFields } from '@/components/vendor/StateCityFields';
 import { RiderDetailsFields } from '@/components/rider/RiderDetailsFields';
 import { CompanyDetailsFields } from '@/components/company/CompanyDetailsFields';
 import { BranchDraftFields } from '@/components/vendor/BranchDraftFields';
+import { BusinessTypePicker, SubscriptionPricingNote } from '@/components/vendor/BusinessTypePicker';
+import type { BusinessType } from '@/lib/api';
 import type { BranchInput } from '@/lib/api';
 import { PENDING_COMPANY_KEY } from '@/lib/company';
 import { PENDING_RIDER_KEY } from '@/lib/rider';
@@ -75,6 +79,12 @@ function SignUpForm() {
   // `/sign-up?role=vendor|rider` lands straight on that application; `role=company` (a logistics
   // company) lands on the Rider category's second tab.
   const param = searchParams.get('role')?.toLowerCase();
+  // An invite link (/sign-up?ref=CODE) fills in the friend's referral code.
+  const refParam = searchParams.get('ref');
+  useEffect(() => {
+    if (refParam) setReferralCode(refParam.toUpperCase().slice(0, 20));
+  }, [refParam]);
+  const referral = useConsentChoices().referral;
   const [category, setCategory] = useState<Category>(
     param === 'vendor' ? 'VENDOR' : param === 'rider' || param === 'company' || param === 'logistics' ? 'RIDER' : 'CONSUMER'
   );
@@ -88,6 +98,8 @@ function SignUpForm() {
   const [businessName, setBusinessName] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
   const [rcNumber, setRcNumber] = useState('');
+  const [businessTypes, setBusinessTypes] = useState<BusinessType[]>(['GAS']);
+  const billedBySubscription = !businessTypes.includes('GAS');
   const [vendorState, setVendorState] = useState('');
   const [vendorCity, setVendorCity] = useState('');
   const [vehicleType, setVehicleType] = useState('');
@@ -100,6 +112,7 @@ function SignUpForm() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [consentInvalid, setConsentInvalid] = useState(false);
+  const adultConfirmed = useConsentChoices().adult;
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -108,14 +121,18 @@ function SignUpForm() {
     e.preventDefault();
     setError(null);
 
-    if (!termsAccepted || !privacyAccepted) {
+    if (!termsAccepted || !privacyAccepted || !consentChoices().confirmedAdult) {
       setConsentInvalid(true);
-      setError('Please read and accept the Terms and Conditions and the Privacy Policy to continue.');
+      setError('Please read and accept the Terms and Conditions and the Privacy Policy, and confirm you are 18 or older, to continue.');
       return;
     }
 
     if (role === 'VENDOR' && (!businessName.trim() || !businessAddress.trim() || !vendorState || !vendorCity.trim() || !phone.trim())) {
       setError('Please fill in all required fields.');
+      return;
+    }
+    if (role === 'VENDOR' && businessTypes.length === 0) {
+      setError('Choose what your business sells.');
       return;
     }
     if (role === 'VENDOR' && !isValidRcNumber(rcNumber)) {
@@ -168,6 +185,7 @@ function SignUpForm() {
             phone: phone.trim(),
             rcNumber: rcNumber.trim(),
             plan: DEFAULT_VENDOR_PLAN,
+            businessTypes,
             ...(extraBranches.length ? { branches: extraBranches } : {})
           })
         );
@@ -306,6 +324,8 @@ function SignUpForm() {
 
             {role === 'VENDOR' && (
               <>
+                <BusinessTypePicker value={businessTypes} onChange={setBusinessTypes} disabled={submitting} />
+
                 <Input
                   label="Business name"
                   id="businessName"
@@ -368,6 +388,9 @@ function SignUpForm() {
 
                 <BranchDraftFields branches={extraBranches} onChange={setExtraBranches} disabled={submitting} />
 
+                {billedBySubscription ? (
+                  <SubscriptionPricingNote />
+                ) : (
                 <div className="rounded-xl border border-primary/40 bg-primary/[0.06] p-4">
                   <span className="block text-sm font-medium text-foreground">
                     Platform commission
@@ -393,6 +416,7 @@ function SignUpForm() {
                     </Link>
                   </p>
                 </div>
+                )}
               </>
             )}
 
@@ -424,6 +448,19 @@ function SignUpForm() {
               />
             )}
 
+            {role === 'CONSUMER' && (
+              <Input
+                label="Referral code (optional)"
+                id="referral"
+                type="text"
+                value={referral}
+                onChange={(v) => setReferralCode(v.toUpperCase())}
+                error={false}
+                placeholder="e.g. 4FGAB12CD"
+                classNames={{ root: 'w-full' }}
+              />
+            )}
+
             <LegalConsent
               termsAccepted={termsAccepted}
               privacyAccepted={privacyAccepted}
@@ -435,7 +472,7 @@ function SignUpForm() {
                 setPrivacyAccepted(v);
                 setError(null);
               }}
-              invalid={consentInvalid && !(termsAccepted && privacyAccepted)}
+              invalid={consentInvalid}
               disabled={submitting}
             />
 
@@ -468,6 +505,16 @@ function SignUpForm() {
               )}
             </Button>
           </form>
+
+          {/* Or sign up with Apple / Google (consumers; vendors and riders add their details next) */}
+          {role !== 'LOGISTICS_COMPANY' && (
+            <SocialSignIn
+              tab={role === 'VENDOR' || role === 'RIDER' ? role : 'CONSUMER'}
+              onError={setError}
+              termsAccepted={termsAccepted && privacyAccepted && adultConfirmed}
+              withDivider
+            />
+          )}
 
           {/* Sign In Link */}
           <p className="text-center text-sm text-muted-foreground mt-6">

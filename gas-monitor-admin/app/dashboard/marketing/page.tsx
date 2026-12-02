@@ -13,6 +13,7 @@ import { formatNumber, humaniseEnum } from '@/admin/primitives/format';
 import { Can, usePermission } from '@/admin/permissions/use-permission';
 import type { MarketingOverview, SegmentFilter, SegmentRow } from '@/admin/modules/types';
 import { CampaignModal, SegmentModal } from './marketing-modals';
+import { AutomationsPanel } from './automations-panel';
 
 /**
  * Marketing email: audiences, campaigns and the suppression list.
@@ -20,9 +21,10 @@ import { CampaignModal, SegmentModal } from './marketing-modals';
  * and unsubscribed addresses are excluded at send time.
  */
 
-type Tab = 'campaigns' | 'audiences' | 'subscribers' | 'suppressed';
+type Tab = 'campaigns' | 'automations' | 'audiences' | 'subscribers' | 'suppressed';
 const TABS: { value: Tab; label: string }[] = [
   { value: 'campaigns', label: 'Campaigns' },
+  { value: 'automations', label: 'Automations' },
   { value: 'audiences', label: 'Audiences' },
   { value: 'subscribers', label: 'Newsletter' },
   { value: 'suppressed', label: 'Unsubscribed' }
@@ -80,7 +82,7 @@ function MarketingView() {
         </div>
         <div className="adm-page-actions">
           <Can permission="marketing.manage">
-            {tab === 'audiences' ? (
+            {tab === 'automations' ? null : tab === 'audiences' ? (
               <button type="button" className="adm-btn adm-btn--primary" onClick={() => setSegmentModal({ segment: null })}>
                 New audience
               </button>
@@ -134,6 +136,7 @@ function MarketingView() {
       </div>
 
       {tab === 'campaigns' && <ResourceList key={version} config={campaignsModule} onRowOpen={(c) => setCampaignModal({ id: c.id })} />}
+      {tab === 'automations' && <AutomationsPanel key={version} />}
       {tab === 'audiences' && <AudiencesPanel key={version} segments={segments} onEdit={(s) => setSegmentModal({ segment: s })} onChanged={reload} />}
       {tab === 'subscribers' && <ResourceList key={version} config={subscribersModule} />}
       {tab === 'suppressed' && <ResourceList key={version} config={suppressionsModule} />}

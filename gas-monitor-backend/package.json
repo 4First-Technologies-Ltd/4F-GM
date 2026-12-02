@@ -21,6 +21,7 @@
     "worker:ingest": "tsx src/workers/ingest.ts",
     "worker:ingest:prod": "node dist/workers/ingest.js",
     "device:provision": "tsx tools/provision-device.ts",
+    "reviewer:seed": "tsx tools/seed-reviewer.ts",
     "sim:e2e": "tsx tools/device-simulator/e2e.ts",
     "sim:api": "tsx tools/device-simulator/dev-api.ts"
   },

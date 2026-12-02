@@ -84,6 +84,12 @@ router.post(
         occurredAt: new Date(occurred)
       });
     }
+    // A signed-in person who switched analytics off is not recorded (NDPA consent). Their
+    // app also stops sending, but older builds do not know the setting.
+    if (userId) {
+      const u = await prisma.user.findUnique({ where: { id: userId }, select: { analyticsOptIn: true } });
+      if (u && !u.analyticsOptIn) return res.status(202).json({ stored: 0 });
+    }
     if (data.length) await prisma.appEvent.createMany({ data });
 
     return res.status(202).json({ stored: data.length });

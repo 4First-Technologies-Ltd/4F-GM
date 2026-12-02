@@ -11,8 +11,9 @@ import { authApi } from '@/lib/api';
 import { NetworkStatusDot } from '@/components/network-status-dot';
 import { LegalConsent } from '@/components/legal-consent';
 import { SignUpTabs } from '@/components/signup-tabs';
-import { useLegalConsent } from '@/lib/legal-consent';
+import { setReferralCode, useLegalConsent } from '@/lib/legal-consent';
 import { BadgeMark } from '@/components/badge-mark';
+import { SocialSignIn } from '@/components/social-sign-in';
 
 const C = {
   bg: '#FFFFFF',
@@ -44,7 +45,7 @@ function Field({
   onChangeText: (t: string) => void;
   placeholder?: string;
   keyboardType?: 'default' | 'email-address';
-  autoCapitalize?: 'none' | 'words';
+  autoCapitalize?: 'none' | 'words' | 'characters';
   secure?: boolean;
   onToggleSecure?: () => void;
   error?: string;
@@ -123,7 +124,7 @@ export default function SignUpScreen() {
     else if (password.length < 6) { setPwdErr('At least 6 characters'); valid = false; }
     else setPwdErr('');
 
-    if (!consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy to continue.'); valid = false; }
+    if (!consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy, and confirm you are 18 or older, to continue.'); valid = false; }
 
     if (!valid) return;
 
@@ -195,6 +196,13 @@ export default function SignUpScreen() {
               autoComplete="new-password"
               textContentType="newPassword"
             />
+            <Field
+              label="Referral code (optional)"
+              value={consent.referral}
+              onChangeText={(t) => setReferralCode(t.toUpperCase())}
+              placeholder="e.g. 4FGAB12CD"
+              autoCapitalize="characters"
+            />
           </View>
 
           <LegalConsent invalid={consentInvalid} />
@@ -217,6 +225,11 @@ export default function SignUpScreen() {
               ? <ActivityIndicator color="#fff" />
               : <Text style={s.primaryBtnText}>Create Account</Text>}
           </TouchableOpacity>
+
+          {/* Or sign up with Apple / Google (uses the Terms accepted above, or asks for them) */}
+          <View style={{ marginTop: 16 }}>
+            <SocialSignIn tab="CONSUMER" onError={setApiErr} />
+          </View>
 
           {/* Sign in link */}
           <TouchableOpacity

@@ -10,8 +10,10 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { authApi, ApiUser, ApiRequestError, UserRole } from '@/lib/api';
 import { getSavedUser, clearSession } from '@/lib/storage';
 import { homeRouteFor } from '@/lib/homeRoute';
+import { decideTab, type TabTarget } from '@/lib/signInTab';
 import { NetworkStatusDot } from '@/components/network-status-dot';
 import { BadgeMark } from '@/components/badge-mark';
+import { SocialSignIn } from '@/components/social-sign-in';
 
 const C = {
   bg: '#FFFFFF',
@@ -154,17 +156,20 @@ export default function SignInScreen() {
     try {
       await authApi.login(email.trim(), password);
       const user = await getSavedUser<ApiUser>();
-      // Branch managers are vendor staff, so they sign in from the Vendor tab.
-      // Logistics companies sign in from the Rider tab (they run riders).
-      const effective =
-        user?.role === 'BRANCH_MANAGER' ? 'VENDOR' : user?.role === 'LOGISTICS_COMPANY' ? 'RIDER' : user?.role;
-      if (effective !== role) {
+      if (!user) throw new Error('Sign in failed. Try again.');
+      // One account can hold several roles (lib/signInTab.ts): switch into the tab's role, or add it.
+      const decision = decideTab(user, role as TabTarget);
+      if (decision.action === 'refuse') {
         await clearSession();
-        const actual = effective === 'VENDOR' ? 'Vendor' : effective === 'RIDER' ? 'Rider' : 'Consumer';
-        setApiErr(`This account is registered as a ${actual}. Switch to the ${actual} tab to sign in.`);
+        setApiErr(decision.message);
         return;
       }
-      router.replace(homeRouteFor(user));
+      if (decision.action === 'add') {
+        router.replace({ pathname: '/become-role', params: { role: decision.role } } as never);
+        return;
+      }
+      const target = decision.action === 'switch' ? await authApi.switchRole(decision.role) : user;
+      router.replace(homeRouteFor(target));
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === 'EMAIL_NOT_VERIFIED') {
         router.replace({ pathname: '/verify-email', params: { email: email.trim() } });
@@ -260,11 +265,14 @@ export default function SignInScreen() {
             <View style={s.dividerLine} />
           </View>
 
+          {/* Continue with Apple / Google (hidden when not configured or not in this build) */}
+          <SocialSignIn tab={role === 'VENDOR' || role === 'RIDER' ? role : 'CONSUMER'} onError={setApiErr} />
+
           {/* Sign up link */}
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={() => router.replace('/sign-up')}
-            style={s.switchLink}
+            style={[s.switchLink, { marginTop: 18 }]}
           >
             <Text style={s.switchText}>
               Don&apos;t have an account?{'  '}
