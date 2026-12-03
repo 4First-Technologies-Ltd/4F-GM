@@ -15,7 +15,9 @@
       "distribution": "internal",
       "env": {
         "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2ab29c6b338bee68ad81d199f005584d@o4511779121397760.ingest.de.sentry.io/4511779186409552"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://2ab29c6b338bee68ad81d199f005584d@o4511779121397760.ingest.de.sentry.io/4511779186409552",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1056802646050-db85mmpgn4l44j89vu3g3t8huqmbr6r6.apps.googleusercontent.com",
+        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "1056802646050-7i97ft5isbnmkgmlc1s2ebsv38et7imv.apps.googleusercontent.com"
       },
       "android": {
         "buildType": "apk"
@@ -25,7 +27,9 @@
       "autoIncrement": true,
       "env": {
         "SENTRY_DISABLE_AUTO_UPLOAD": "true",
-        "EXPO_PUBLIC_SENTRY_DSN": "https://2ab29c6b338bee68ad81d199f005584d@o4511779121397760.ingest.de.sentry.io/4511779186409552"
+        "EXPO_PUBLIC_SENTRY_DSN": "https://2ab29c6b338bee68ad81d199f005584d@o4511779121397760.ingest.de.sentry.io/4511779186409552",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "1056802646050-db85mmpgn4l44j89vu3g3t8huqmbr6r6.apps.googleusercontent.com",
+        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "1056802646050-7i97ft5isbnmkgmlc1s2ebsv38et7imv.apps.googleusercontent.com"
       },
       "android": {
         "buildType": "app-bundle"
