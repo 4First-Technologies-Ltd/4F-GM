@@ -12,6 +12,8 @@ import { getSavedUser } from '@/lib/storage';
 import { useDrawer } from './_layout';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { MyRating } from '@/components/my-rating';
+import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
 
 const C = {
@@ -365,7 +367,9 @@ export default function VendorSettingsScreen() {
         </TouchableOpacity>
 
         <SwitchRoleLink />
+        <MyRating role="vendor" />
         <ReportBugLink />
+        <PrivacyLink />
         <DeleteAccountLink businessAccount />
 
         <View style={{ height: 32 }} />

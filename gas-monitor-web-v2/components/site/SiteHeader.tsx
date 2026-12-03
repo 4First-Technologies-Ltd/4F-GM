@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Menu, X } from "lucide-react";
 import { ButtonLink } from "@/components/motion/button/base";
 import { ThemeToggle } from "@/components/site/ThemeToggle";
+import { CartButton } from "@/components/site/CartButton";
 import { LogoEmblem } from "@/components/site/Logo";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth-context";
@@ -13,6 +14,7 @@ import { homeRouteFor } from "@/lib/home-route";
 const links = [
   { href: "/product", label: "Product" },
   { href: "/marketplace", label: "Marketplace" },
+  { href: "/services", label: "Services" },
   { href: "/partner", label: "For vendors" },
   { href: "/pricing", label: "Pricing" },
   { href: "/downloads", label: "Get the app" },
@@ -69,10 +71,12 @@ export function SiteHeader() {
               {authLabel}
             </ButtonLink>
           )}
+          <CartButton />
           <ThemeToggle />
         </div>
 
         <div className="flex items-center gap-2 md:hidden">
+          <CartButton />
           <ThemeToggle />
           <button
           type="button"

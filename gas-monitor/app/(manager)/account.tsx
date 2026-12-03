@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { router, useFocusEffect } from 'expo-router';
@@ -7,6 +7,7 @@ import { ApiUser, StaffBranch, authApi, staffApi } from '@/lib/api';
 import { getSavedUser } from '@/lib/storage';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
 
 const C = {
@@ -22,6 +23,15 @@ export default function ManagerAccountScreen() {
     getSavedUser<ApiUser>().then(setUser);
     staffApi.me().then(setBranches).catch(() => {});
   }, []));
+
+  async function setAccepting(id: string, accepting: boolean) {
+    try {
+      await staffApi.setAccepting(id, accepting);
+      setBranches((list) => list.map((b) => (b.id === id ? { ...b, acceptingOrders: accepting } : b)));
+    } catch (err) {
+      Alert.alert('Could not update branch', err instanceof Error ? err.message : 'Please try again.');
+    }
+  }
 
   function signOut() {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
@@ -52,10 +62,21 @@ export default function ManagerAccountScreen() {
             <Text style={s.cardTitle}>{b.name}</Text>
             <Text style={s.muted}>{b.vendor.businessName}</Text>
             <Text style={s.muted}>{b.address}</Text>
-            {(!b.isActive || !!b.suspendedAt) && (
+            {!b.isActive || !!b.suspendedAt ? (
               <Text style={[s.muted, { color: C.red }]}>
                 {b.suspendedAt ? 'Suspended by 4FG' : 'Closed by the owner'}
               </Text>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
+                <Text style={[s.muted, { flex: 1 }, b.acceptingOrders === false && { color: '#B45309', fontWeight: '700' }]}>
+                  {b.acceptingOrders === false ? 'Orders paused' : 'Taking orders'}
+                </Text>
+                <Switch
+                  value={b.acceptingOrders !== false}
+                  onValueChange={(v) => setAccepting(b.id, v)}
+                  trackColor={{ true: C.accent }}
+                />
+              </View>
             )}
           </View>
         ))}
@@ -65,6 +86,7 @@ export default function ManagerAccountScreen() {
         </TouchableOpacity>
         <SwitchRoleLink />
         <ReportBugLink />
+        <PrivacyLink />
         <DeleteAccountLink />
       </ScrollView>
     </SafeAreaView>

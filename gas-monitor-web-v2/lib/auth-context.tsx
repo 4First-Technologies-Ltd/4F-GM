@@ -18,6 +18,8 @@ interface AuthContextValue {
   user: ApiUser | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<ApiUser>;
+  /** Google / Apple sign-in; throws ApiRequestError code TERMS_REQUIRED for a new person until `acceptedTerms`. */
+  socialSignIn: (...args: Parameters<typeof authApi.socialSignIn>) => Promise<ApiUser>;
   register: (name: string, email: string, password: string, role?: UserRole) => Promise<RegisterResult>;
   verifyOtp: (email: string, otp: string) => Promise<ApiUser>;
   resendOtp: (email: string, purpose: 'SIGNUP_VERIFICATION' | 'PASSWORD_RESET') => Promise<OtpSentResult>;
@@ -62,6 +64,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (email: string, password: string) => {
     const data = await authApi.login(email, password);
+    setUser(data.user);
+    return data.user;
+  }, []);
+
+  const socialSignIn = useCallback(async (...args: Parameters<typeof authApi.socialSignIn>) => {
+    const data = await authApi.socialSignIn(...args);
     setUser(data.user);
     return data.user;
   }, []);
@@ -124,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         login,
+        socialSignIn,
         register,
         verifyOtp,
         resendOtp,

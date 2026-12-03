@@ -61,7 +61,7 @@ export const ordersModule: ResourceConfig<OrderRow> = {
       accessor: (o) => o.vendor?.businessName ?? o.supplierName,
       priority: 2
     },
-    { key: 'cylinderSize', header: 'Size', accessor: (o) => o.cylinderSize, priority: 3 },
+    { key: 'cylinderSize', header: 'Items', accessor: (o) => (o.quantity > 1 ? `${o.cylinderSize} × ${o.quantity}` : o.cylinderSize), priority: 3 },
     { key: 'quantity', header: 'Qty', accessor: (o) => o.quantity, type: 'number', priority: 3 },
     {
       key: 'totalAmount',
@@ -136,7 +136,16 @@ export const ordersModule: ResourceConfig<OrderRow> = {
         title: 'Order',
         fields: [
           { key: 'id', label: 'Full ID', accessor: (o) => o.id, full: true },
-          { key: 'size', label: 'Cylinder size', accessor: (o) => o.cylinderSize },
+          { key: 'size', label: 'Size', accessor: (o) => (o.items && o.items.length > 1 ? null : o.cylinderSize) },
+          {
+            key: 'items',
+            label: 'Items',
+            full: true,
+            accessor: (o) =>
+              o.items && o.items.length
+                ? o.items.map((i) => `${i.label} × ${i.quantity} = ₦${i.lineTotal.toLocaleString('en-NG')}`).join(' · ')
+                : null
+          },
           { key: 'qty', label: 'Quantity', accessor: (o) => o.quantity, type: 'number' },
           { key: 'total', label: 'Total', accessor: (o) => o.totalAmount, type: 'currency' },
           { key: 'placed', label: 'Placed', accessor: (o) => o.createdAt, type: 'date' },

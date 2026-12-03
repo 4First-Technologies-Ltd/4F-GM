@@ -22,7 +22,11 @@ import {
   Truck,
   ClipboardList,
   Gauge,
-  Bookmark
+  Bookmark,
+  Gift,
+  Star,
+  CreditCard,
+  Wrench
 } from 'lucide-react';
 
 const CONSUMER_NAV_ITEMS = [
@@ -31,6 +35,8 @@ const CONSUMER_NAV_ITEMS = [
   { href: '/dashboard/overview', label: 'Overview', icon: Grid3x3, exact: false },
   { href: '/dashboard/orders', label: 'Orders', icon: Package, exact: false },
   { href: '/dashboard/saved', label: 'Saved items', icon: Bookmark, exact: false },
+  { href: '/dashboard/services', label: 'Service bookings', icon: Wrench, exact: false },
+  { href: '/dashboard/invite', label: 'Invite friends', icon: Gift, exact: false },
   { href: '/dashboard/analytics', label: 'Analytics', icon: BarChart3, exact: false },
   { href: '/dashboard/addresses', label: 'Addresses', icon: MapPin, exact: false },
   { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false },
@@ -41,8 +47,11 @@ const VENDOR_NAV_ITEMS = [
   { href: '/dashboard', label: 'Overview', icon: Grid3x3, exact: true },
   { href: '/dashboard/orders', label: 'Incoming orders', icon: Package, exact: false },
   { href: '/dashboard/listings', label: 'Listings', icon: Store, exact: false },
+  { href: '/dashboard/services', label: 'Services', icon: Wrench, exact: false },
   { href: '/dashboard/branches', label: 'Branches', icon: MapPin, exact: false },
   { href: '/dashboard/earnings', label: 'Earnings', icon: Wallet, exact: false },
+  { href: '/dashboard/billing', label: 'Billing', icon: CreditCard, exact: false },
+  { href: '/dashboard/reviews', label: 'Reviews', icon: Star, exact: false },
   { href: '/dashboard/analytics', label: 'Analytics', icon: BarChart3, exact: false },
   { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false },
   { href: '/dashboard/settings', label: 'Settings', icon: Settings, exact: false }
@@ -82,7 +91,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   const { user, logout } = useAuth();
   const NAV_ITEMS =
     user?.role === 'VENDOR'
-      ? VENDOR_NAV_ITEMS
+      ? // Billing is for subscription businesses; gas vendors pay commission (see Earnings).
+        VENDOR_NAV_ITEMS.filter((i) => i.href !== '/dashboard/billing' || user.vendorBillingModel === 'SUBSCRIPTION')
       : user?.role === 'RIDER'
         ? RIDER_NAV_ITEMS
         : user?.role === 'LOGISTICS_COMPANY'

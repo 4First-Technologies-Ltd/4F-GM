@@ -77,7 +77,8 @@ router.get(
       where: { id: req.params.id },
       include: {
         ...LIST_INCLUDE,
-        listing: { select: { id: true, gasType: true, customName: true, pricePerKg: true } }
+        listing: { select: { id: true, gasType: true, customName: true, pricePerKg: true } },
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     if (!order) {

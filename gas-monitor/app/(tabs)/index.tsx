@@ -35,6 +35,7 @@ import {
   type MonitorDayPoint,
 } from '@/lib/api';
 import { getSavedUser } from '@/lib/storage';
+import { useUserLocation } from '@/lib/location';
 import { dateLabel, daysLeft, firstNameOf, greetingFor, weekBars } from '@/lib/homeContent';
 
 const monoFont = Fonts?.mono ?? 'monospace';
@@ -215,6 +216,9 @@ function OrderSteps({ status }: { status: ConsumerOrder['status'] }) {
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function HomeScreen() {
   const { width } = useWindowDimensions();
+  // Marketplace tiles show the nearest suppliers first, like the Suppliers tab.
+  const { near } = useUserLocation();
+  const nearKey = JSON.stringify(near);
   const colW = (width - 32 - 10) / 2;
   const gaugeSize = Math.max(120, Math.floor(colW - 28));
 
@@ -260,7 +264,7 @@ export default function HomeScreen() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      Promise.allSettled([ordersApi.list(), marketplaceApi.listings(), monitorApi.list()]).then(async ([o, m, d]) => {
+      Promise.allSettled([ordersApi.list(), marketplaceApi.listings(near), monitorApi.list()]).then(async ([o, m, d]) => {
         if (cancelled) return;
         if (o.status === 'fulfilled') setOrders(o.value);
         if (m.status === 'fulfilled') setListings(m.value.listings);
@@ -276,7 +280,8 @@ export default function HomeScreen() {
         }
       });
       return () => { cancelled = true; };
-    }, []),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [nearKey]),
   );
 
   async function activateProfile(id: string) {
@@ -372,6 +377,7 @@ export default function HomeScreen() {
   const goOrder = () => router.push('/order');
   const goMonitors = () => router.push('/monitors' as never);
   const goListing = (id: string) => router.navigate({ pathname: '/order', params: { listingId: id } });
+  const goGasType = (gasType: string) => router.navigate({ pathname: '/order', params: { gasType } });
 
   const now = new Date();
 
@@ -400,9 +406,9 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* Circular cards: Deals, Safety, Tips, Rewards, New */}
+        {/* Circular cards: Best Prices, Safety, Tips, Rewards, New */}
         <View style={s.storiesWrap}>
-          <HomeStories listings={listings} onOrder={goListing} />
+          <HomeStories listings={listings} onOrder={goListing} onShopGasType={goGasType} />
         </View>
 
         {level != null && level <= 25 && (

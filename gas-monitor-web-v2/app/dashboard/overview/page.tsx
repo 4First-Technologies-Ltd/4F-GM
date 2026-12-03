@@ -9,6 +9,7 @@ import { formatNaira, isPaidOrder, STATUS_LABEL } from '@/lib/format';
 import { TiltCard } from '@/components/motion/tilt-card';
 import { HomeBento } from '@/components/dashboard/home/HomeBento';
 import { Package, Bell, Wallet, AlertCircle, ArrowRight } from 'lucide-react';
+import { orderLabel } from '@/lib/order-label';
 
 const STATUS_ORDER: Order['status'][] = ['PENDING', 'CONFIRMED', 'ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'];
 
@@ -227,7 +228,7 @@ function ConsumerOverview() {
                       {order.supplierName ?? 'Order'}
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {order.cylinderSize} × {order.quantity} · {new Date(order.createdAt).toLocaleDateString()}
+                      {orderLabel(order)} · {new Date(order.createdAt).toLocaleDateString()}
                     </p>
                   </div>
                   <div className="flex items-center gap-3 ml-4">

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/requireAuth';
 import { deviceClaimLimiter } from '../lib/security';
 import { prisma } from '../lib/prisma';
+import { liveVendorWhere } from '../lib/billing';
 import { verifyClaimCode } from '../lib/deviceAuth';
 import { COMMAND_TYPES, CONFIG_LIMITS, DEFAULT_DEVICE_CONFIG, isValidDeviceId, type CommandType } from '../lib/deviceProtocol';
 import { createCommand, presentCommand } from '../lib/deviceCommands';
@@ -194,7 +195,8 @@ router.get('/:id/reorder', handle(async (req, res) => {
     prisma.gasListing.findMany({
       where: {
         inStock: true,
-        vendor: { status: 'APPROVED', user: { isSuspended: false } },
+        kind: 'GAS',
+        vendor: liveVendorWhere(),
         OR: [{ branchId: null }, { branch: { isActive: true, suspendedAt: null } }],
       },
       select: {

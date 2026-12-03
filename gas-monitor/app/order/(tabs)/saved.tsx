@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { savedApi, type SavedListing } from '@/lib/api';
 import { fmtPrice, initialsOf } from '@/app/order/_shared';
+import { MyAlerts } from '@/components/my-alerts';
 
 const C = {
   bg: '#EDF7ED',
@@ -160,6 +161,7 @@ export default function SavedItemsScreen() {
               </View>
             </View>
           ))}
+          <MyAlerts />
           <View style={{ height: 32 }} />
         </ScrollView>
       )}

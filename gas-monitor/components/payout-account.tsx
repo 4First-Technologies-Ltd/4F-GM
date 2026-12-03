@@ -3,7 +3,9 @@ import {
   View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, FlatList, ActivityIndicator,
   KeyboardAvoidingView, Platform,
 } from 'react-native';
-import { bankApi, BankOption, PayoutAccount } from '@/lib/api';
+import { bankApi, BankOption, PayoutAccount, type ApiUser } from '@/lib/api';
+import { getSavedUser } from '@/lib/storage';
+import { needsProviderReauth, providerReauth, SignInCancelled } from '@/lib/socialAuth';
 
 const C = {
   card: '#FFFFFF',
@@ -31,8 +33,13 @@ export function PayoutAccountCard() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
+  // An account made with Google or Apple has no password: it confirms by signing in again.
+  const [user, setUser] = useState<ApiUser | null>(null);
+  const viaProvider = needsProviderReauth(user);
+
   useEffect(() => {
     bankApi.getAccount().then(setAccount).catch(() => {}).finally(() => setLoaded(true));
+    getSavedUser<ApiUser>().then(setUser).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -44,15 +51,17 @@ export function PayoutAccountCard() {
     setErr('');
     if (!bank) return setErr('Choose your bank.');
     if (!/^\d{10}$/.test(accountNumber)) return setErr('Account number must be 10 digits.');
-    if (!password) return setErr('Enter your password to confirm.');
+    if (!viaProvider && !password) return setErr('Enter your password to confirm.');
     setBusy(true);
     try {
-      setAccount(await bankApi.saveAccount({ bankCode: bank.code, accountNumber, password }));
+      const proof = viaProvider && user ? await providerReauth(user) : { password };
+      setAccount(await bankApi.saveAccount({ bankCode: bank.code, accountNumber, ...proof }));
       setEditing(false);
       setBank(null);
       setAccountNumber('');
       setPassword('');
     } catch (e: any) {
+      if (e instanceof SignInCancelled) return;
       setErr(e?.message ?? 'Could not save your payout account.');
     } finally {
       setBusy(false);
@@ -97,16 +106,22 @@ export function PayoutAccountCard() {
             placeholderTextColor={C.muted}
           />
 
-          <Text style={s.label}>Your password</Text>
-          <TextInput
-            style={s.input}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-            placeholder="To confirm it is you"
-            placeholderTextColor={C.muted}
-            autoCapitalize="none"
-          />
+          {viaProvider ? (
+            <Text style={s.sub}>To confirm it is you, you will sign in with {user?.signInMethods?.apple && Platform.OS === 'ios' ? 'Apple' : 'Google'} again when you save.</Text>
+          ) : (
+            <>
+              <Text style={s.label}>Your password</Text>
+              <TextInput
+                style={s.input}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                placeholder="To confirm it is you"
+                placeholderTextColor={C.muted}
+                autoCapitalize="none"
+              />
+            </>
+          )}
 
           {!!err && <Text style={s.err}>{err}</Text>}
 

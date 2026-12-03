@@ -225,6 +225,7 @@ function AcceptInviteContent() {
           </div>
 
           <LegalConsent
+            withChoices={false}
             termsAccepted={termsAccepted}
             privacyAccepted={privacyAccepted}
             onTermsChange={(v) => {

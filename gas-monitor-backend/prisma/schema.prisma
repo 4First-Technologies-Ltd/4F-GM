@@ -38,6 +38,44 @@ enum VendorPlan {
   PRO
 }
 
+/// What a business sells. A vendor may do several. See lib/billing.ts.
+enum BusinessType {
+  GAS
+  ACCESSORIES
+  SERVICES
+}
+
+/// How the platform is paid by a business. Gas vendors pay commission on each order
+/// (lib/plans.ts); accessory-only and service-only businesses pay a subscription
+/// (SubscriptionPlan) and keep the full price of what they sell.
+enum BillingModel {
+  COMMISSION
+  SUBSCRIPTION
+}
+
+enum SubscriptionInterval {
+  MONTHLY
+  YEARLY
+}
+
+/// TRIALING: free trial, no card needed. ACTIVE: paid up. PAST_DUE: a renewal failed,
+/// still visible during the grace period. CANCELLED: will not renew, visible until the
+/// period ends. EXPIRED: access over; paying again brings everything back.
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+enum SubscriptionInvoiceStatus {
+  PENDING
+  PAID
+  FAILED
+  VOID
+}
+
 enum GasType {
   COOKING
   MEDICAL
@@ -80,52 +118,103 @@ enum AdminRole {
 }
 
 model User {
-  id                String            @id @default(uuid())
-  email             String            @unique
-  name              String
-  phone             String?
-  devicePhone       String?
-  avatarUrl         String?
-  password          String
+  id                     String            @id @default(uuid())
+  email                  String            @unique
+  name                   String
+  phone                  String?
+  devicePhone            String?
+  avatarUrl              String?
+  password               String
+  /// False when the account has never chosen a password: it was created by Google or
+  /// Apple sign-in (or guest checkout) and `password` holds a random hash nobody knows.
+  /// Setting one through forgot-password turns it true.
+  passwordSet            Boolean           @default(true)
+  /// Google's stable account id (`sub`), set by Google sign-in. See `lib/socialAuth.ts`.
+  googleId               String?           @unique
+  /// Apple's stable account id (`sub`), set by Sign in with Apple.
+  appleId                String?           @unique
+  /// Encrypted JSON `{ clientId, token }`: the Apple refresh token, kept only so the
+  /// Apple grant can be revoked when the account is deleted (App Store 5.1.1(v)).
+  appleRefreshToken      String?
   /// The role the account signed up as. Never changes; see `lib/roles.ts`.
-  role              Role              @default(CONSUMER)
+  role                   Role              @default(CONSUMER)
   /// The experience the person last switched into, so the next sign-in opens it.
   /// Validated against the profiles they still hold before it is used.
-  lastActiveRole    Role?
-  emailVerified     Boolean           @default(false)
-  isSuspended       Boolean           @default(false)
+  lastActiveRole         Role?
+  /// Last authenticated request (lib/activity.ts), throttled to one write per 6 hours. Null =
+  /// not seen since tracking began (2026-12-02); never counted as inactive.
+  lastActiveAt           DateTime?
+  emailVerified          Boolean           @default(false)
+  isSuspended            Boolean           @default(false)
   /// Why an admin suspended this account (null for accounts suspended before reasons existed).
-  suspendedReason   String?
-  suspendedAt       DateTime?
-  otpCodeHash       String?
-  otpPurpose        OtpPurpose?
-  otpExpiresAt      DateTime?
-  otpAttempts       Int               @default(0)
-  pushEnabled       Boolean           @default(true)
-  emailNotifEnabled Boolean           @default(true)
-  smsAlertsEnabled  Boolean           @default(false)
-  unitPreference    UnitPreference    @default(KG)
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
-  refreshTokens     RefreshToken[]
-  vendorProfile     VendorProfile?
-  riderProfile      RiderProfile?
-  branchStaff       BranchStaff[]
-  logisticsCompany  LogisticsCompany?
-  orders            Order[]           @relation("ConsumerOrders")
-  cylinderProfiles  CylinderProfile[]
-  addresses         Address[]
-  legalAcceptances  LegalAcceptance[]
-  tickets           Ticket[]          @relation("TicketRequester")
-  crmNotes          CrmNote[]
-  crmTags           CrmUserTag[]
-  crmTasks          CrmTask[]
-  notifications     Notification[]
-  pushTokens        PushToken[]
-  ownedDevices      Device[]          @relation("DeviceOwner")
-  deviceMemberships DeviceMember[]
-  savedListings     SavedListing[]
+  suspendedReason        String?
+  suspendedAt            DateTime?
+  otpCodeHash            String?
+  otpPurpose             OtpPurpose?
+  otpExpiresAt           DateTime?
+  otpAttempts            Int               @default(0)
+  pushEnabled            Boolean           @default(true)
+  emailNotifEnabled      Boolean           @default(true)
+  smsAlertsEnabled       Boolean           @default(false)
+  unitPreference         UnitPreference    @default(KG)
+  /// Consent to promotional email (NDPA). Order, account and safety messages ignore it.
+  /// New accounts start false (consent must be a clear, unticked choice). Accounts that
+  /// existed before 2026-12-01 were backfilled true with no `marketingConsentAt`: consent
+  /// we cannot prove, shown as such in the admin panel.
+  marketingOptIn         Boolean           @default(false)
+  /// When and where the person said yes (null on a legacy opt-in, or after they said no).
+  marketingConsentAt     DateTime?
+  marketingConsentSource String?
+  /// When the person declared at sign-up that they are 18 or older (NDPA s.31).
+  /// Null on accounts made before the declaration existed.
+  ageConfirmedAt         DateTime?
+  /// Consent to product-usage analytics (`AppEvent`). False = no events are stored for them.
+  analyticsOptIn         Boolean           @default(true)
+  /// Phone verification by SMS code (lib/phoneVerification.ts). `phone` is only marked
+  /// verified once the code sent to it was entered; changing the phone clears it.
+  phoneVerifiedAt        DateTime?
+  pendingPhone           String?
+  phoneOtpHash           String?
+  phoneOtpExpiresAt      DateTime?
+  phoneOtpAttempts       Int               @default(0)
+  phoneOtpSentAt         DateTime?
+  /// Codes sent in the current hour window (resend cap).
+  phoneOtpHourCount      Int               @default(0)
+  phoneOtpHourStart      DateTime?
+  orderMessages          OrderMessage[]
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+  refreshTokens          RefreshToken[]
+  vendorProfile          VendorProfile?
+  riderProfile           RiderProfile?
+  branchStaff            BranchStaff[]
+  logisticsCompany       LogisticsCompany?
+  orders                 Order[]           @relation("ConsumerOrders")
+  cylinderProfiles       CylinderProfile[]
+  addresses              Address[]
+  legalAcceptances       LegalAcceptance[]
+  tickets                Ticket[]          @relation("TicketRequester")
+  crmNotes               CrmNote[]
+  crmTags                CrmUserTag[]
+  crmTasks               CrmTask[]
+  notifications          Notification[]
+  pushTokens             PushToken[]
+  ownedDevices           Device[]          @relation("DeviceOwner")
+  deviceMemberships      DeviceMember[]
+  savedListings          SavedListing[]
+  listingAlerts          ListingAlert[]
+  productReviews         ProductReview[]
+  serviceRequests        ServiceRequest[]
+  /// Referral programme (lib/referrals.ts): this account's own code, created on first use.
+  referralCode           String?           @unique
+  /// Free deliveries earned from referrals, used one per order at checkout.
+  freeDeliveryCredits    Int               @default(0)
+  referralsMade          Referral[]        @relation("Referrer")
+  referredBy             Referral?         @relation("Referee")
+  promoRedemptions       PromoRedemption[]
+  reviews                Review[]
 
+  @@index([lastActiveAt])
   @@map("users")
 }
 
@@ -154,46 +243,146 @@ model RefreshToken {
 }
 
 model VendorProfile {
-  id              String             @id @default(uuid())
-  userId          String             @unique
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  businessName    String
-  businessAddress String
+  id                   String                @id @default(uuid())
+  userId               String                @unique
+  user                 User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName         String
+  businessAddress      String
   /// Nigerian state and city the vendor trades from. Nullable only because
   /// vendors created before these were collected have neither.
-  state           String?
-  city            String?
-  bio             String?
-  logoUrl         String?
-  lat             Float?
-  lng             Float?
-  phone           String
+  state                String?
+  city                 String?
+  bio                  String?
+  logoUrl              String?
+  lat                  Float?
+  lng                  Float?
+  phone                String
   /// CAC registration number, stored normalised ("RC1234567"). Replaces KYC
   /// document uploads as the verification input; admins need it before they can
   /// approve a vendor. Null for vendors who have not supplied it yet.
-  rcNumber        String?            @unique
-  status          VendorStatus       @default(PENDING)
+  rcNumber             String?               @unique
+  status               VendorStatus          @default(PENDING)
   /// Partner plan the vendor sells under. New vendors pick one at sign-up;
   /// BASIC is the default only so pre-existing rows backfill sensibly.
-  plan            VendorPlan         @default(BASIC)
+  plan                 VendorPlan            @default(BASIC)
   /// When the plan last changed. Null for vendors who never switched.
-  planChangedAt   DateTime?
+  planChangedAt        DateTime?
   /// Cooldown expiry: the vendor cannot switch again until this passes.
   /// Stored rather than derived so changing the cooldown length later does
   /// not retroactively move locks vendors were already promised.
-  planLockedUntil DateTime?
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
-  documents       VendorDocument[]
-  listings        GasListing[]
-  orders          Order[]            @relation("VendorOrders")
-  planChanges     VendorPlanChange[]
-  bankAccount     VendorBankAccount?
-  earnings        Earning[]
-  payouts         Payout[]
-  branches        Branch[]
+  planLockedUntil      DateTime?
+  /// What the business sells (gas, accessories, services). Existing vendors are gas.
+  businessTypes        BusinessType[]        @default([GAS])
+  /// Commission (gas vendors) or subscription (accessory/service-only businesses).
+  /// Set from businessTypes at sign-up (lib/billing.ts), admins can override.
+  billingModel         BillingModel          @default(COMMISSION)
+  subscription         VendorSubscription?
+  subscriptionInvoices SubscriptionInvoice[]
+  services             ServiceListing[]
+  serviceRequests      ServiceRequest[]
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  documents            VendorDocument[]
+  listings             GasListing[]
+  orders               Order[]               @relation("VendorOrders")
+  planChanges          VendorPlanChange[]
+  bankAccount          VendorBankAccount?
+  reviews              Review[]
+  earnings             Earning[]
+  payouts              Payout[]
+  branches             Branch[]
 
   @@map("vendor_profiles")
+}
+
+/// A subscription plan for accessory and service businesses. Prices and limits are
+/// placeholders the admins edit (admin Subscriptions → Plans). Archived plans keep
+/// serving the businesses already on them but cannot be picked.
+model SubscriptionPlan {
+  id            String                @id @default(uuid())
+  name          String
+  description   String                @default("")
+  /// Whole naira per interval.
+  price         Int
+  interval      SubscriptionInterval  @default(MONTHLY)
+  /// Null = no limit.
+  maxListings   Int?
+  maxBranches   Int                   @default(1)
+  /// Listings shown in the marketplace's featured spots.
+  featured      Boolean               @default(false)
+  isActive      Boolean               @default(true)
+  sortOrder     Int                   @default(0)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  subscriptions VendorSubscription[]  @relation("SubscriptionPlan")
+  pendingFor    VendorSubscription[]  @relation("SubscriptionPendingPlan")
+  invoices      SubscriptionInvoice[]
+
+  @@map("subscription_plans")
+}
+
+/// One per subscription-billed business. Renewals are charged by us (lib/subscriptions.ts)
+/// with the card saved on the first Paystack payment, so no Paystack plan has to be kept
+/// in step. `accessUntil` is the single visibility rule: listed while it is in the future.
+model VendorSubscription {
+  id                   String                @id @default(uuid())
+  vendorId             String                @unique
+  vendor               VendorProfile         @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  planId               String
+  plan                 SubscriptionPlan      @relation("SubscriptionPlan", fields: [planId], references: [id])
+  /// Plan to switch to at the next renewal (a change of plan never refunds).
+  pendingPlanId        String?
+  pendingPlan          SubscriptionPlan?     @relation("SubscriptionPendingPlan", fields: [pendingPlanId], references: [id])
+  status               SubscriptionStatus
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  /// Period end, plus the grace period while PAST_DUE. Derived on every change.
+  accessUntil          DateTime
+  trialUsed            Boolean               @default(false)
+  cancelAtPeriodEnd    Boolean               @default(false)
+  cancelledAt          DateTime?
+  pastDueSince         DateTime?
+  /// Paystack reusable authorization (encrypted, lib/totp.ts encryptSecret) and what to show of the card.
+  authorizationCode    String?
+  cardLast4            String?
+  cardBrand            String?
+  cardExpiry           String?
+  renewalAttempts      Int                   @default(0)
+  lastAttemptAt        DateTime?
+  /// When the "renews in 3 days" / "trial ends in 3 days" reminder went out for this period.
+  remindedForPeriodEnd DateTime?
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  invoices             SubscriptionInvoice[]
+
+  @@index([status, currentPeriodEnd])
+  @@index([accessUntil])
+  @@map("vendor_subscriptions")
+}
+
+/// One row per charge attempt. The reference (SUB-<uuid>) is the Paystack idempotency key.
+model SubscriptionInvoice {
+  id             String                    @id @default(uuid())
+  subscriptionId String?
+  subscription   VendorSubscription?       @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  vendorId       String
+  vendor         VendorProfile             @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  planId         String
+  plan           SubscriptionPlan          @relation(fields: [planId], references: [id])
+  amount         Int
+  reference      String                    @unique
+  /// CHECKOUT (the business paid in the browser/app) or RENEWAL (saved card charged by us).
+  kind           String
+  status         SubscriptionInvoiceStatus @default(PENDING)
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  paidAt         DateTime?
+  failureReason  String?
+  createdAt      DateTime                  @default(now())
+
+  @@index([vendorId, createdAt])
+  @@index([status, createdAt])
+  @@map("subscription_invoices")
 }
 
 /// Who moved a vendor between plans. Vendor-initiated switches have no actor
@@ -266,6 +455,7 @@ model RiderProfile {
   orders             Order[]           @relation("RiderOrders")
   bankAccount        RiderBankAccount?
   earnings           RiderEarning[]
+  reviews            Review[]
 
   @@index([companyId])
   @@map("rider_profiles")
@@ -323,9 +513,10 @@ model FleetInvite {
 /// Exactly one branch per vendor has `isMain` (partial unique index in the
 /// migration, which Prisma cannot express).
 model Branch {
-  id              String        @id @default(uuid())
+  services        ServiceListing[]
+  id              String           @id @default(uuid())
   vendorId        String
-  vendor          VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  vendor          VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   name            String
   address         String
   /// Nullable because legacy vendors may have no state/city (see VendorProfile).
@@ -334,15 +525,18 @@ model Branch {
   lat             Float?
   lng             Float?
   phone           String
-  isMain          Boolean       @default(false)
-  isActive        Boolean       @default(true)
+  isMain          Boolean          @default(false)
+  isActive        Boolean          @default(true)
   /// Set by an admin: the vendor cannot sell from, reopen or promote the branch
   /// until an operator restores it. Distinct from `isActive`, which the vendor controls.
   suspendedAt     DateTime?
   suspendedReason String?
+  /// Weekly hours, Lagos time (lib/openingHours.ts). Null = open all day.
   openingHours    Json?
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
+  /// The vendor's (or manager's) "pause orders" switch. Wins over the hours.
+  acceptingOrders Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
   listings        GasListing[]
   orders          Order[]
   staff           BranchStaff[]
@@ -386,30 +580,71 @@ enum StaffStatus {
   REVOKED
 }
 
+/// What a listing sells. GAS is priced per kg (cylinder sizes, loose gas); ACCESSORY is a
+/// product at a fixed unit price with optional stock (lib/accessories.ts). The table keeps its
+/// old name. Older app builds only ask the marketplace for GAS, so they never meet an accessory.
+enum ListingKind {
+  GAS
+  ACCESSORY
+}
+
+enum AccessoryCategory {
+  CYLINDER
+  REGULATOR
+  HOSE
+  BURNER
+  COOKER
+  VALVE
+  SAFETY
+  OTHER
+}
+
 model GasListing {
-  id            String        @id @default(uuid())
-  vendorId      String
-  vendor        VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  gasType       GasType
-  customName    String?
-  pricePerKg    Float
-  cylinderSizes String[]
+  id                String             @id @default(uuid())
+  vendorId          String
+  vendor            VendorProfile      @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  kind              ListingKind        @default(GAS)
+  /// Gas listings only. Accessories store OTHER and are never filtered by it.
+  gasType           GasType
+  customName        String?
+  /// Gas listings: price per kg. Accessories: 0 (they use `price`).
+  pricePerKg        Float
+  /// ── Accessories ── (null on gas listings)
+  title             String?
+  accessoryCategory AccessoryCategory?
+  brand             String?
+  /// Fixed unit price in naira.
+  price             Float?
+  /// Units in stock; null = not counted (inStock alone decides). Reaching 0 sets inStock false.
+  stockQty          Int?
+  description       String?
+  /// Extra photos after `imageKey` (same public bucket and prefix), at most 5.
+  imageKeys         String[]           @default([])
+  /// Key facts shown on the product page: [{ label, value }], at most 12.
+  specs             Json?
+  /// Featured by an admin until this time (lib/featured.ts). Subscription plans with `featured` also feature a business's listings.
+  featuredUntil     DateTime?
+  cylinderSizes     String[]
   /// Vendor can fill any quantity: customers may order by kg or by amount, not just by cylinder size.
-  sellsLoose    Boolean       @default(false)
-  otherSizes    String?
-  inStock       Boolean       @default(true)
+  sellsLoose        Boolean            @default(false)
+  otherSizes        String?
+  inStock           Boolean            @default(true)
   /// R2 key of the product photo (public bucket, see lib/storage.ts). Null = no photo.
-  imageKey      String?
+  imageKey          String?
   /// Which branch sells this listing. Nullable only until every writer sets it;
   /// the migration backfills existing rows to the vendor's main branch.
-  branchId      String?
-  branch        Branch?       @relation(fields: [branchId], references: [id])
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  orders        Order[]
-  savedBy       SavedListing[]
+  branchId          String?
+  branch            Branch?            @relation(fields: [branchId], references: [id])
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  orders            Order[]
+  orderItems        OrderItem[]
+  savedBy           SavedListing[]
+  alerts            ListingAlert[]
+  productReviews    ProductReview[]
 
   @@index([branchId])
+  @@index([kind, accessoryCategory])
   @@map("gas_listings")
 }
 
@@ -446,18 +681,18 @@ model CylinderProfile {
 }
 
 model Order {
-  id                     String         @id @default(uuid())
+  id                     String               @id @default(uuid())
   consumerId             String
-  consumer               User           @relation("ConsumerOrders", fields: [consumerId], references: [id])
+  consumer               User                 @relation("ConsumerOrders", fields: [consumerId], references: [id])
   vendorId               String?
-  vendor                 VendorProfile? @relation("VendorOrders", fields: [vendorId], references: [id])
+  vendor                 VendorProfile?       @relation("VendorOrders", fields: [vendorId], references: [id])
   /// Fulfilling branch. Derived server-side from the listing, never from the client.
   branchId               String?
-  branch                 Branch?        @relation(fields: [branchId], references: [id])
+  branch                 Branch?              @relation(fields: [branchId], references: [id])
   listingId              String?
-  listing                GasListing?    @relation(fields: [listingId], references: [id])
+  listing                GasListing?          @relation(fields: [listingId], references: [id])
   riderId                String?
-  rider                  RiderProfile?  @relation("RiderOrders", fields: [riderId], references: [id])
+  rider                  RiderProfile?        @relation("RiderOrders", fields: [riderId], references: [id])
   /// Set when a rider is assigned, cleared if unassigned. Distinct from
   /// createdAt/updatedAt so "how long has this sat unassigned" is answerable.
   assignedAt             DateTime?
@@ -468,27 +703,27 @@ model Order {
   quantity               Int
   totalAmount            Float
   deliveryAddress        String
-  status                 OrderStatus    @default(PENDING)
+  status                 OrderStatus          @default(PENDING)
   /// Gateway the order was started with: PAYSTACK or MYIMO. `paystackRef` /
   /// `paystackStatus` hold that gateway's reference and status either way
   /// (column names predate MyIMO Pay and are kept to avoid a rename).
-  paymentProvider        String         @default("PAYSTACK")
-  paystackRef            String?        @unique
+  paymentProvider        String               @default("PAYSTACK")
+  paystackRef            String?              @unique
   paystackStatus         String?
   /// The flat delivery fee inside `totalAmount`, frozen at pricing time. It goes
   /// to the platform (and the rider's cut of it), never to the vendor. 0 on orders
   /// placed before this column existed, which keep the old all-to-vendor maths.
-  deliveryFee            Float          @default(0)
+  deliveryFee            Float                @default(0)
   /// True when the gateway paid the vendor's share out of this payment (split
   /// settlement). `vendorSplitAmount` is exactly what was sent, in naira.
-  vendorSettledByGateway Boolean        @default(false)
+  vendorSettledByGateway Boolean              @default(false)
   vendorSplitAmount      Float?
   riderEarning           RiderEarning?
   /// 4 digits the customer gives the rider at the door; DELIVERED needs it.
   /// Only ever returned to the customer (and emailed to them on payment).
   deliveryPin            String?
   /// Wrong PIN tries since the last lock; 5 locks the order for 15 minutes.
-  pinAttempts            Int            @default(0)
+  pinAttempts            Int                  @default(0)
   pinLockedUntil         DateTime?
   /// Lifecycle timestamps. `poolEnteredAt` is the latest time the order
   /// started waiting for a rider (vendor accept, rider release, admin unassign).
@@ -497,13 +732,53 @@ model Order {
   poolEnteredAt          DateTime?
   pickedUpAt             DateTime?
   deliveredAt            DateTime?
+  /// Vendor escalation (lib/vendorEscalation.ts): when the reminder and the urgent
+  /// alert went out for this paid order the vendor had not accepted. Set once each.
+  vendorRemindedAt       DateTime?
+  vendorUrgedAt          DateTime?
+  orderAlerts            OrderAlert[]
+  /// Discount inside `totalAmount` (promo code and/or a free delivery), funded by 4FG:
+  /// the vendor earns on the full gas price (lib/earnings.ts adds it back).
+  discountAmount         Float                @default(0)
+  /// True when a referral free-delivery credit paid the delivery fee on this order.
+  freeDeliveryUsed       Boolean              @default(false)
+  /// Accessory orders: true once the quantity was taken off the listing's stock (on payment),
+  /// so a cancellation puts it back exactly once (lib/accessories.ts).
+  stockDeducted          Boolean              @default(false)
+  /// The lines of a cart order (one supplier branch). Orders placed before carts have none:
+  /// their single line is listingId + cylinderSize + quantity, as before.
+  items                  OrderItem[]
+  productReviews         ProductReview[]
+  promoRedemption        PromoRedemption?
+  review                 Review?
+  messages               OrderMessage[]
   dispatchSuggestions    DispatchSuggestion[]
-  createdAt              DateTime       @default(now())
-  updatedAt              DateTime       @updatedAt
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
 
   @@index([branchId])
   @@index([status, riderId])
   @@map("orders")
+}
+
+/// One line of an order: what was bought, how many, and the price it was sold at (frozen).
+/// `label` is what the customer chose: a cylinder size, "4.16 kg (loose)", or an accessory's name.
+model OrderItem {
+  id        String      @id @default(uuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  listingId String?
+  listing   GasListing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  kind      ListingKind @default(GAS)
+  label     String
+  quantity  Int
+  unitPrice Float
+  lineTotal Float
+  createdAt DateTime    @default(now())
+
+  @@index([orderId])
+  @@index([listingId])
+  @@map("order_items")
 }
 
 model AdminUser {
@@ -535,39 +810,51 @@ model AdminUser {
 }
 
 model PlatformSettings {
-  id                 String   @id @default("singleton")
-  maintenanceMode    Boolean  @default(false)
-  allowVendorSignups Boolean  @default(true)
-  supportEmail       String?
-  platformFeePercent Float    @default(0)
+  id                              String   @id @default("singleton")
+  maintenanceMode                 Boolean  @default(false)
+  allowVendorSignups              Boolean  @default(true)
+  supportEmail                    String?
+  platformFeePercent              Float    @default(0)
   /// 4FG Monitor, sold by 4First direct. Whole naira. The backend prices
   /// monitor orders from these; the web only displays them.
-  monitorUnitPrice   Int      @default(45000)
-  monitorDeliveryFee Int      @default(2000)
-  monitorMinQuantity Int      @default(10)
+  monitorUnitPrice                Int      @default(45000)
+  monitorDeliveryFee              Int      @default(2000)
+  monitorMinQuantity              Int      @default(10)
   /// Mobile version gate. Below `minAppVersion` the app is blocked until updated;
   /// below `latestAppVersion` it only asks. x.y.z, compared by number.
-  minAppVersion      String   @default("1.0.0")
-  latestAppVersion   String   @default("1.0.0")
-  storeUrlAndroid    String   @default("https://play.google.com/store/apps/details?id=com.fourfirsttechnologies.gasmonitor")
-  storeUrlIos        String   @default("")
+  minAppVersion                   String   @default("1.0.0")
+  latestAppVersion                String   @default("1.0.0")
+  storeUrlAndroid                 String   @default("https://play.google.com/store/apps/details?id=com.fourfirsttechnologies.gasmonitor")
+  storeUrlIos                     String   @default("")
   /// "What's new" shown in the app's update prompt: plain text, one line per
   /// point (a leading "- " makes a bullet). The first line is the short summary.
   /// Empty = the app shows its built-in wording.
-  updateNotes        String   @default("")
+  updateNotes                     String   @default("")
   /// Share of the flat delivery fee paid to the rider who delivers the order.
   /// The platform keeps the rest. A placeholder until the business sets it.
-  riderSharePercent  Float    @default(70)
+  riderSharePercent               Float    @default(70)
   /// Where riders collect platform (4FG Monitor) orders, which have no branch.
-  platformPickupAddress    String   @default("")
+  platformPickupAddress           String   @default("")
   /// Dispatch watcher thresholds (lib/dispatchWatcher.ts). Placeholders.
-  dispatchNotifyAfterMin   Int      @default(2)
-  dispatchAssignAfterMin   Int      @default(15)
-  dispatchCancelAfterMin   Int      @default(45)
-  dispatchRadiusKm         Float    @default(10)
-  dispatchVendorStallMin   Int      @default(15)
-  dispatchDeliveryStallMin Int      @default(120)
-  updatedAt          DateTime @updatedAt
+  dispatchNotifyAfterMin          Int      @default(2)
+  dispatchAssignAfterMin          Int      @default(15)
+  dispatchCancelAfterMin          Int      @default(45)
+  dispatchRadiusKm                Float    @default(10)
+  dispatchVendorStallMin          Int      @default(15)
+  dispatchDeliveryStallMin        Int      @default(120)
+  /// Vendor escalation for paid orders not yet accepted (lib/vendorEscalation.ts). Minutes
+  /// after payment: a reminder, then an urgent alert, then the order is cancelled and a
+  /// refund ticket opened. 0 turns that step off. Placeholders until the business sets them.
+  vendorReminderAfterMin          Int      @default(5)
+  vendorUrgentAfterMin            Int      @default(10)
+  vendorAutoCancelAfterMin        Int      @default(30)
+  /// Subscription billing (lib/subscriptions.ts). Free trial on a business's first plan
+  /// (0 = none), and how long a failed renewal stays visible. Placeholders.
+  subscriptionTrialDays           Int      @default(14)
+  subscriptionGraceDays           Int      @default(7)
+  /// Platform's cut of a service call-out fee, the one part of a service paid in the app.
+  serviceCalloutCommissionPercent Float    @default(7)
+  updatedAt                       DateTime @updatedAt
 
   @@map("platform_settings")
 }
@@ -697,6 +984,7 @@ enum AuditAction {
   CRM_TAG_CHANGED
   TASK_CHANGED
   SEGMENT_CHANGED
+  AUTOMATION_CHANGED
   CAMPAIGN_CREATED
   CAMPAIGN_UPDATED
   CAMPAIGN_SENT
@@ -717,6 +1005,15 @@ enum AuditAction {
   BUG_CHANGED
   DISPATCH_SUGGESTION_APPLIED
   DISPATCH_SUGGESTION_DISMISSED
+  PROMO_CHANGED
+  REVIEW_HIDDEN
+  REVIEW_RESTORED
+  LEAD_BROADCAST_SENT
+  SUBSCRIPTION_PLAN_CHANGED
+  SUBSCRIPTION_CHANGED
+  VENDOR_BILLING_CHANGED
+  FEATURED_CHANGED
+  BANNER_CHANGED
 }
 
 enum DispatchAction {
@@ -863,19 +1160,22 @@ enum EarningStatus {
 /// platform's commission. The rate is frozen on the row so a later plan change
 /// never rewrites history.
 model Earning {
-  id                String        @id @default(uuid())
-  orderId           String        @unique
-  order             Order         @relation(fields: [orderId], references: [id])
+  id                String          @id @default(uuid())
+  /// The order it pays for, or (service businesses) the service request: exactly one is set.
+  orderId           String?         @unique
+  order             Order?          @relation(fields: [orderId], references: [id])
+  serviceRequestId  String?         @unique
+  serviceRequest    ServiceRequest? @relation(fields: [serviceRequestId], references: [id])
   vendorId          String
-  vendor            VendorProfile @relation(fields: [vendorId], references: [id])
+  vendor            VendorProfile   @relation(fields: [vendorId], references: [id])
   grossAmount       Float
   commissionPercent Float
   commissionAmount  Float
   netAmount         Float
-  status            EarningStatus @default(AVAILABLE)
+  status            EarningStatus   @default(AVAILABLE)
   payoutId          String?
-  payout            Payout?       @relation(fields: [payoutId], references: [id])
-  createdAt         DateTime      @default(now())
+  payout            Payout?         @relation(fields: [payoutId], references: [id])
+  createdAt         DateTime        @default(now())
 
   @@index([vendorId, status])
   @@map("earnings")
@@ -974,6 +1274,8 @@ model Ticket {
   assigneeId      String?
   assigneeName    String?
   firstResponseAt DateTime?
+  /// When the "first response overdue" alert was posted (lib/ticketSla.ts). Set once.
+  slaAlertedAt    DateTime?
   /// First response is due by this time; breached when firstResponseAt is null
   /// and now is past it.
   slaDueAt        DateTime
@@ -1070,6 +1372,7 @@ enum LeadSource {
   SOCIAL
   EVENT
   OTHER
+  PROSPECTING
 }
 
 enum LeadActivityType {
@@ -1083,11 +1386,11 @@ enum LeadActivityType {
 /// A prospective vendor or rider being recruited. WON leads can be linked to
 /// the account they became.
 model Lead {
-  id              String         @id @default(uuid())
+  id              String                   @id @default(uuid())
   name            String
-  type            LeadType       @default(VENDOR)
-  stage           LeadStage      @default(NEW)
-  source          LeadSource     @default(OUTREACH)
+  type            LeadType                 @default(VENDOR)
+  stage           LeadStage                @default(NEW)
+  source          LeadSource               @default(OUTREACH)
   contactName     String?
   phone           String?
   email           String?
@@ -1099,9 +1402,23 @@ model Lead {
   nextFollowUpAt  DateTime?
   /// The account this lead became, once they sign up.
   convertedUserId String?
-  stageChangedAt  DateTime       @default(now())
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  /// Found by the lead finder (lib/prospecting): what the business publishes about itself.
+  website         String?
+  whatsapp        String?
+  instagram       String?
+  facebook        String?
+  address         String?
+  /// Random code in the opt-out link of lead broadcasts (/api/outreach/stop/:code).
+  stopCode        String?                  @unique
+  /// The lead asked not to be contacted. Only they can undo it (by contacting us).
+  optedOutAt      DateTime?
+  /// Last lead broadcast sent to them (frequency cap).
+  lastOutreachAt  DateTime?
+  prospect        Prospect?
+  broadcastSends  LeadBroadcastRecipient[]
+  stageChangedAt  DateTime                 @default(now())
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
   activities      LeadActivity[]
   tasks           CrmTask[]
 
@@ -1203,9 +1520,13 @@ model Campaign {
   /// True for a newsletter issue: goes to confirmed NewsletterSubscribers instead of a
   /// segment, and once SENT it is shown on the public /newsletter page.
   newsletter    Boolean             @default(false)
+  /// Set when the campaign is one daily run of a lifecycle automation (lib/automations.ts).
+  automationId  String?
+  automation    CrmAutomation?      @relation(fields: [automationId], references: [id], onDelete: SetNull)
 
   @@index([status])
   @@index([newsletter, status])
+  @@index([automationId])
   @@map("campaigns")
 }
 
@@ -2113,7 +2434,6 @@ model SmosAsset {
   @@map("smois_assets")
 }
 
-
 // ── Beta-test bug tracker ────────────────────────────────────────────────────
 //
 // Invited testers sign in with an emailed code (no User account, no role) and
@@ -2237,4 +2557,471 @@ model BugComment {
 
   @@index([bugId, createdAt])
   @@map("bug_comments")
+}
+
+/// One row per order event announced to the ops Telegram chat (lib/orderAlerts.ts), so an
+/// event is posted at most once even across restarts.
+model OrderAlert {
+  id        String   @id @default(uuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// PAID | ACCEPTED | RIDER_ASSIGNED | PICKED_UP | DELIVERED | CANCELLED
+  kind      String
+  createdAt DateTime @default(now())
+
+  @@unique([orderId, kind])
+  @@map("order_alerts")
+}
+
+enum PromoKind {
+  PERCENT
+  FIXED
+}
+
+/// A promo code created in the admin panel (lib/promos.ts). The discount comes off the
+/// gas price at checkout and is funded by 4FG, never by the vendor.
+model PromoCode {
+  id             String            @id @default(uuid())
+  /// Upper-case, letters and digits only.
+  code           String            @unique
+  description    String            @default("")
+  kind           PromoKind
+  /// Percent (1–100) for PERCENT, naira for FIXED.
+  value          Float
+  /// Cap on a PERCENT discount, in naira. Null = no cap.
+  maxDiscount    Float?
+  /// Minimum gas subtotal (before delivery) for the code to apply.
+  minOrderAmount Float             @default(0)
+  startsAt       DateTime?
+  endsAt         DateTime?
+  /// Total uses allowed across everyone. Null = unlimited.
+  maxRedemptions Int?
+  perUserLimit   Int               @default(1)
+  /// Only for a customer's first paid order.
+  firstOrderOnly Boolean           @default(false)
+  isActive       Boolean           @default(true)
+  /// Admin snapshot (no FK: the env root admin has no row).
+  createdById    String
+  createdByName  String
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  redemptions    PromoRedemption[]
+
+  @@map("promo_codes")
+}
+
+/// One use of a promo code on an order. Uses on cancelled orders (an expired checkout,
+/// a refund) no longer count toward the limits.
+model PromoRedemption {
+  id        String    @id @default(uuid())
+  promoId   String
+  promo     PromoCode @relation(fields: [promoId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orderId   String    @unique
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  discount  Float
+  createdAt DateTime  @default(now())
+
+  @@index([promoId])
+  @@index([userId])
+  @@map("promo_redemptions")
+}
+
+enum ReferralStatus {
+  PENDING
+  REWARDED
+}
+
+/// Someone signed up with another account's referral code. When the new account's first
+/// order is paid, both get a free delivery (lib/referrals.ts), once.
+model Referral {
+  id         String         @id @default(uuid())
+  referrerId String
+  referrer   User           @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  refereeId  String         @unique
+  referee    User           @relation("Referee", fields: [refereeId], references: [id], onDelete: Cascade)
+  status     ReferralStatus @default(PENDING)
+  rewardedAt DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([referrerId])
+  @@map("referrals")
+}
+
+/// A customer's rating of a delivered order: the vendor (required) and the rider
+/// (optional). One per order. Admins can hide one; hidden reviews leave the averages.
+model Review {
+  id           String         @id @default(uuid())
+  orderId      String         @unique
+  order        Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  consumerId   String
+  consumer     User           @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  vendorId     String?
+  vendor       VendorProfile? @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  riderId      String?
+  rider        RiderProfile?  @relation(fields: [riderId], references: [id], onDelete: SetNull)
+  /// 1–5.
+  vendorRating Int
+  riderRating  Int?
+  comment      String?
+  hiddenAt     DateTime?
+  hiddenReason String?
+  hiddenByName String?
+  createdAt    DateTime       @default(now())
+
+  @@index([vendorId, hiddenAt])
+  @@index([riderId])
+  @@map("reviews")
+}
+
+/// "Tell me when it is back" / "tell me when it is cheaper", per customer and listing.
+enum ListingAlertKind {
+  BACK_IN_STOCK
+  PRICE_DROP
+}
+
+/// A customer's alert on a listing (lib/listingAlerts.ts). Sent once, then kept as history
+/// (`notifiedAt`); asking again re-arms it. `priceAtSubscribe` is the headline price then
+/// (₦/kg for gas, ₦ each for an accessory): a price drop is anything below it.
+model ListingAlert {
+  id               String           @id @default(uuid())
+  userId           String
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listingId        String
+  listing          GasListing       @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  kind             ListingAlertKind
+  priceAtSubscribe Float
+  createdAt        DateTime         @default(now())
+  notifiedAt       DateTime?
+
+  @@unique([userId, listingId, kind])
+  @@index([notifiedAt, kind])
+  @@map("listing_alerts")
+}
+
+/// A customer's rating of one product they bought (accessories), after delivery. Supplier and
+/// rider ratings stay on Review. One per order and listing.
+model ProductReview {
+  id           String     @id @default(uuid())
+  orderId      String
+  order        Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  listingId    String
+  listing      GasListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  consumerId   String
+  consumer     User       @relation(fields: [consumerId], references: [id], onDelete: Cascade)
+  /// 1–5.
+  rating       Int
+  comment      String?
+  hiddenAt     DateTime?
+  hiddenReason String?
+  hiddenByName String?
+  createdAt    DateTime   @default(now())
+
+  @@unique([orderId, listingId])
+  @@index([listingId, hiddenAt])
+  @@map("product_reviews")
+}
+
+/// What a service visit is for (lib/services.ts).
+enum ServiceCategory {
+  INSTALLATION
+  LEAK_CHECK
+  CYLINDER_REPAIR
+  REGULATOR_REPAIR
+  COOKER_REPAIR
+  MAINTENANCE
+  OTHER
+}
+
+/// PENDING_PAYMENT (call-out fee not paid yet) → REQUESTED (paid, waiting for the provider) →
+/// ACCEPTED → IN_PROGRESS (provider on site) → COMPLETED (customer's PIN). DECLINED / CANCELLED
+/// after payment open a refund ticket; EXPIRED = never paid.
+enum ServiceRequestStatus {
+  PENDING_PAYMENT
+  REQUESTED
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+/// A service a business offers (installation, repairs...). Only the call-out fee is paid in the
+/// app; the work itself is priced and paid on site. Never deleted once requested: deactivate.
+model ServiceListing {
+  id          String           @id @default(uuid())
+  vendorId    String
+  vendor      VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  /// Where the provider sets out from; null = the business's own location.
+  branchId    String?
+  branch      Branch?          @relation(fields: [branchId], references: [id])
+  category    ServiceCategory
+  title       String
+  description String?
+  /// Whole naira, paid in the app when the customer books.
+  calloutFee  Int
+  /// What the work usually costs, as the provider wants it shown ("From ₦5,000", "Quote on visit").
+  pricingNote String?
+  /// Cities or areas covered (shown and searched).
+  areas       String[]         @default([])
+  /// How far the provider travels from the branch, km. Null = no stated limit.
+  radiusKm    Float?
+  imageKey    String?
+  isActive    Boolean          @default(true)
+  /// Featured by an admin until this time (lib/featured.ts).
+  featuredUntil DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  requests    ServiceRequest[]
+
+  @@index([vendorId])
+  @@index([category, isActive])
+  @@map("service_listings")
+}
+
+/// A customer's booking of a service visit. Money: the call-out fee; the platform keeps
+/// `commissionPercent` of it (frozen from PlatformSettings at booking), the provider is credited
+/// the rest as an Earning when the visit is completed.
+model ServiceRequest {
+  id                String               @id @default(uuid())
+  serviceId         String
+  service           ServiceListing       @relation(fields: [serviceId], references: [id])
+  vendorId          String
+  vendor            VendorProfile        @relation(fields: [vendorId], references: [id])
+  customerId        String
+  customer          User                 @relation(fields: [customerId], references: [id])
+  address           String
+  /// What the customer asked for ("Tomorrow morning", a date and time).
+  preferredTime     String
+  notes             String?
+  calloutFee        Int
+  commissionPercent Float
+  status            ServiceRequestStatus @default(PENDING_PAYMENT)
+  paymentProvider   String               @default("PAYSTACK")
+  paymentRef        String?              @unique
+  paymentStatus     String?
+  /// 4 digits the customer gives the provider when the visit is done. Only ever shown to the customer.
+  completionPin     String
+  pinAttempts       Int                  @default(0)
+  pinLockedUntil    DateTime?
+  paidAt            DateTime?
+  acceptedAt        DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  closedAt          DateTime?
+  closeReason       String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  earning           Earning?
+
+  @@index([vendorId, status])
+  @@index([customerId, createdAt])
+  @@index([status, createdAt])
+  @@map("service_requests")
+}
+
+/// Where a marketplace banner shows.
+enum BannerPlacement {
+  MARKETPLACE
+  SERVICES
+}
+
+/// A promotional banner set by admins (admin Marketing → Banners, routes/admin/merchandising.ts).
+/// Shown while active and inside its dates, in `sortOrder`. The image is in the public bucket.
+model MarketplaceBanner {
+  id        String          @id @default(uuid())
+  placement BannerPlacement @default(MARKETPLACE)
+  title     String
+  body      String?
+  imageKey  String?
+  /// Same-site path ("/marketplace?cat=accessories") or https URL.
+  linkUrl   String?
+  linkLabel String?
+  startsAt  DateTime?
+  endsAt    DateTime?
+  isActive  Boolean         @default(true)
+  sortOrder Int             @default(0)
+  createdByName String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([placement, isActive])
+  @@map("marketplace_banners")
+}
+
+enum ProspectStatus {
+  NEW
+  ADDED
+  DISMISSED
+  ALREADY_VENDOR
+}
+
+/// A business the lead finder found (lib/prospecting). Staff review it and add it to the
+/// pipeline as a Lead, or dismiss it. Missing details stay null: never guessed.
+model Prospect {
+  id              String         @id @default(uuid())
+  /// Google Places id: the same business is never stored twice.
+  placeId         String         @unique
+  name            String
+  address         String?
+  city            String?
+  area            String?
+  lat             Float?
+  lng             Float?
+  phone           String?
+  website         String?
+  mapsUrl         String?
+  rating          Float?
+  reviewCount     Int?
+  emails          String[]
+  whatsapp        String?
+  instagram       String?
+  facebook        String?
+  /// Fit out of 100 and why (lib/prospecting/rules.ts).
+  score           Int            @default(0)
+  reasons         Json           @default("[]")
+  status          ProspectStatus @default(NEW)
+  matchedVendorId String?
+  leadId          String?        @unique
+  lead            Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  searchQuery     String
+  foundByName     String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([status, score])
+  @@map("prospects")
+}
+
+/// One lead-finder run: what was searched and how many paid Google requests it used
+/// (the daily cap, PROSPECTING_DAILY_REQUEST_CAP).
+model ProspectSearch {
+  id        String   @id @default(uuid())
+  query     String
+  results   Int
+  calls     Int
+  byName    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("prospect_searches")
+}
+
+enum OutreachChannel {
+  SMS
+  EMAIL
+}
+
+enum LeadBroadcastStatus {
+  SENDING
+  SENT
+  FAILED
+}
+
+/// A bulk SMS or email to pipeline leads (lib/leadBroadcast.ts). Super admin only, after a
+/// preview. Every message carries an opt-out link.
+model LeadBroadcast {
+  id            String                   @id @default(uuid())
+  channel       OutreachChannel
+  subject       String?
+  body          String
+  /// Which leads: { stages?: LeadStage[], types?: LeadType[], leadIds?: string[] }
+  audience      Json
+  status        LeadBroadcastStatus      @default(SENDING)
+  total         Int                      @default(0)
+  sent          Int                      @default(0)
+  skipped       Int                      @default(0)
+  failed        Int                      @default(0)
+  skipReasons   Json                     @default("{}")
+  createdById   String
+  createdByName String
+  createdAt     DateTime                 @default(now())
+  finishedAt    DateTime?
+  recipients    LeadBroadcastRecipient[]
+
+  @@map("lead_broadcasts")
+}
+
+model LeadBroadcastRecipient {
+  id          String        @id @default(uuid())
+  broadcastId String
+  broadcast   LeadBroadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  leadId      String
+  lead        Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// SENT | SKIPPED | FAILED
+  status      String
+  reason      String?
+  createdAt   DateTime      @default(now())
+
+  @@index([broadcastId])
+  @@index([leadId, createdAt])
+  @@map("lead_broadcast_recipients")
+}
+
+/// Phone numbers and emails that asked not to be contacted by lead broadcasts. Kept by
+/// value, so an opt-out survives the lead being deleted and the business being found again.
+model OutreachSuppression {
+  id        String   @id @default(uuid())
+  /// "SMS:2348031234567" or "EMAIL:name@example.com"
+  key       String   @unique
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@map("outreach_suppressions")
+}
+
+/// Chat between the customer and the rider of an order (lib/orderChat.ts). Open only while
+/// the rider has the job; deleted after CHAT_RETENTION_DAYS (90).
+model OrderMessage {
+  id         String    @id @default(uuid())
+  orderId    String
+  order      Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  senderId   String
+  sender     User      @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  /// CUSTOMER | RIDER
+  senderRole String
+  body       String
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_messages")
+}
+
+// ─── Lifecycle automations (ported from GoBuyMe, 2026-12-02) ────────────────
+
+enum AutomationTrigger {
+  /// Customers who have ordered before but not in the last N days.
+  WIN_BACK
+  /// Customers who signed up at least N days ago and have never ordered.
+  FIRST_ORDER_NUDGE
+  /// Customers who have not opened the app or website in N days (User.lastActiveAt).
+  INACTIVE_USER
+  /// Approved vendors with no paid orders in the last N days.
+  VENDOR_INACTIVE
+}
+
+/// Once a day (10:00 Lagos) each enabled automation emails the people who newly match its
+/// trigger, as a marketing Campaign, so delivery, opt-outs and stats are shared.
+model CrmAutomation {
+  id            String            @id @default(uuid())
+  name          String
+  trigger       AutomationTrigger
+  /// Trigger threshold in days.
+  days          Int
+  /// Minimum days before the same person can get this automation again.
+  cooldownDays  Int               @default(30)
+  subject       String
+  /// Plain text, like a campaign body. {{name}} becomes the first name.
+  body          String
+  enabled       Boolean           @default(false)
+  lastRunAt     DateTime?
+  createdByName String
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  campaigns     Campaign[]
+
+  @@map("crm_automations")
 }

@@ -6,9 +6,19 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import * as Location from 'expo-location';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { ordersApi, marketplaceApi, monitorApi, savedApi, type MarketplaceListing, type PaymentProviderOption, type ReorderSuggestion } from '@/lib/api';
+import { MarketFilterSheet } from '@/components/market-filter-sheet';
+import { addToCart, cartCount, useCart } from '@/lib/cart';
+import { ProductExtras } from '@/components/product-extras';
+import { Banners } from '@/components/banners';
+import { clearRecentlyViewed, loadRecentlyViewed, recordView, type ViewedItem } from '@/lib/recentlyViewed';
+import {
+  EMPTY_FILTERS, SORT_LABEL, activeCount, applyFilters, brandsIn, chipsFor, clearRecentSearches,
+  loadRecentSearches, saveRecentSearch, suggestionsFor, type MarketFilters, type SortKey,
+} from '@/lib/marketplaceFilters';
+import { locationLabel, useUserLocation } from '@/lib/location';
+import { StatePicker } from '@/components/state-picker';
+import { ordersApi, marketplaceApi, monitorApi, savedApi, type MarketplaceListing, type OrderQuote, type PaymentProviderOption, type ReorderSuggestion, type AccessoryCategory } from '@/lib/api';
 import { useAddresses } from '@/hooks/use-addresses';
 import { UseMyLocationButton } from '@/components/use-my-location';
 import { quoteByAmount, quoteByKg, MIN_LOOSE_KG, MAX_LOOSE_KG } from '@/lib/looseOrder';
@@ -34,7 +44,7 @@ const cardShadow = Platform.select({
 });
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-type GasType = 'cooking' | 'medical' | 'industrial' | 'bulk' | 'other';
+type GasType = 'cooking' | 'medical' | 'industrial' | 'bulk' | 'other' | 'accessory';
 
 /** Flat delivery fee the server adds to every vendor order, in naira. */
 const DELIVERY_FEE = 2000;
@@ -64,7 +74,25 @@ interface Supplier {
   sellsLoose: boolean;
   /** Fixed cylinder sizes exist (otherwise the only size is the "Per kg" fallback). */
   hasSizes: boolean;
+  /** Km from the customer, worked out by the server from the branch location. */
+  distanceKm: number | null;
+  /** Set for an accessory: a product at a fixed price, ordered by quantity (no sizes, no loose). */
+  accessory?: { title: string; brand: string | null; price: number; stockQty: number | null; category: AccessoryCategory };
+  // For the filters (lib/marketplaceFilters.ts).
+  inStock: boolean;
+  reviews: number;
+  verified: boolean;
+  createdAt: string | null;
+  /** ₦/kg for gas, ₦ each for accessories. */
+  headlinePrice: number;
+  /** The selling branch (or the vendor, for listings from before branches): a cart holds one. */
+  branchKey: string;
+  /** Featured by 4FG or by the business's plan. */
+  featured: boolean;
 }
+
+/** The size label sent for an accessory: the server prices it per unit and stores the product name. */
+const ACCESSORY_SIZE = 'Each';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -94,6 +122,7 @@ const FILTERS = [
   { id: 'medical',    label: 'Medical O₂'  },
   { id: 'industrial', label: 'Industrial'   },
   { id: 'bulk',       label: 'Bulk LPG'    },
+  { id: 'accessory',  label: 'Accessories' },
 ];
 
 const TYPE_META: Record<GasType, { color: string; label: string }> = {
@@ -102,6 +131,7 @@ const TYPE_META: Record<GasType, { color: string; label: string }> = {
   industrial: { color: '#E65100', label: 'Industrial'   },
   bulk:       { color: '#6A1B9A', label: 'Bulk LPG'    },
   other:      { color: '#546E7A', label: 'Other'       },
+  accessory:  { color: '#00838F', label: 'Accessory'   },
 };
 
 // ── Live marketplace listings → supplier cards ───────────────────────────────
@@ -117,6 +147,7 @@ function kgOf(size: string): number | null {
 
 /** Mirrors the server's pricing so the screen shows what will be charged. */
 function toSupplier(l: MarketplaceListing, i: number): Supplier {
+  if (l.kind === 'ACCESSORY') return toAccessory(l, i);
   const sizes = [...l.cylinderSizes, ...(l.otherSizes ?? '').split(',').map((x) => x.trim())]
     .filter((x) => kgOf(x) != null);
   const options: CylinderOpt[] = sizes.length
@@ -132,9 +163,11 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
     lat: l.vendor.lat ?? NaN,
     lng: l.vendor.lng ?? NaN,
     sizes: options.map((o) => o.size),
-    isOpen: l.inStock,
-    hours: null,
-    rating: null,
+    // Hours and the vendor's pause switch are decided by the server (Lagos time).
+    isOpen: l.inStock && (l.availability?.openNow ?? true),
+    hours: !l.inStock ? 'Out of stock' : l.availability && l.availability.label !== 'Open' ? l.availability.label : null,
+    // Customer rating, once a supplier has any visible reviews.
+    rating: l.vendor.rating?.count ? l.vendor.rating.average : null,
     initials: name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
     color: AVATAR_COLORS[i % AVATAR_COLORS.length],
     logoUrl: l.vendor.logoUrl,
@@ -142,6 +175,55 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
     pricePerKg: l.pricePerKg,
     sellsLoose: l.sellsLoose,
     hasSizes: sizes.length > 0,
+    distanceKm: l.distanceKm ?? null,
+    inStock: l.inStock,
+    reviews: l.vendor.rating?.count ?? 0,
+    verified: l.vendor.verified ?? true,
+    createdAt: l.createdAt ?? null,
+    headlinePrice: l.pricePerKg,
+    branchKey: l.branch?.id ?? l.vendor.id,
+    featured: l.featured ?? false,
+  };
+}
+
+/** An accessory as a one-option card: the order form then works as for gas, by quantity. */
+function toAccessory(l: MarketplaceListing, i: number): Supplier {
+  const name = l.vendor.businessName;
+  const price = Math.round(l.price ?? 0);
+  const title = l.title?.trim() || 'Accessory';
+  const soldOut = !l.inStock || (l.stockQty != null && l.stockQty <= 0);
+  return {
+    id: l.id,
+    options: [{ size: ACCESSORY_SIZE, price, label: title, sub: l.brand ?? '' }],
+    name,
+    types: ['accessory'],
+    address: l.vendor.businessAddress,
+    lat: l.vendor.lat ?? NaN,
+    lng: l.vendor.lng ?? NaN,
+    sizes: [],
+    isOpen: !soldOut && (l.availability?.openNow ?? true),
+    hours: soldOut
+      ? 'Out of stock'
+      : l.stockQty != null && l.stockQty <= 5
+        ? `Only ${l.stockQty} left`
+        : l.availability && l.availability.label !== 'Open' ? l.availability.label : null,
+    rating: l.vendor.rating?.count ? l.vendor.rating.average : null,
+    initials: name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+    color: AVATAR_COLORS[i % AVATAR_COLORS.length],
+    logoUrl: l.vendor.logoUrl,
+    imageUrl: l.imageUrl,
+    pricePerKg: 0,
+    sellsLoose: false,
+    hasSizes: true,
+    distanceKm: l.distanceKm ?? null,
+    accessory: { title, brand: l.brand ?? null, price, stockQty: l.stockQty ?? null, category: l.accessoryCategory ?? 'OTHER' },
+    inStock: !soldOut,
+    reviews: l.vendor.rating?.count ?? 0,
+    verified: l.vendor.verified ?? true,
+    createdAt: l.createdAt ?? null,
+    headlinePrice: price,
+    branchKey: l.branch?.id ?? l.vendor.id,
+    featured: l.featured ?? false,
   };
 }
 
@@ -171,8 +253,11 @@ function SupplierCard({
         </View>
 
         <View style={{ flex: 1 }}>
-          <Text style={s.supplierName} numberOfLines={1}>{supplier.name}</Text>
-          <Text style={s.supplierAddress} numberOfLines={1}>{supplier.address}</Text>
+          <Text style={s.supplierName} numberOfLines={1}>{supplier.accessory?.title ?? supplier.name}</Text>
+          {supplier.featured && <Text style={s.featuredTag}>★ Featured</Text>}
+          <Text style={s.supplierAddress} numberOfLines={1}>
+            {supplier.accessory ? `${supplier.accessory.brand ? `${supplier.accessory.brand} · ` : ''}${supplier.name}` : supplier.address}
+          </Text>
           <View style={s.typeBadgeRow}>
             {supplier.types.map((t) => (
               <View key={t} style={[s.typeBadge, { backgroundColor: TYPE_META[t].color + '18', borderColor: TYPE_META[t].color + '44' }]}>
@@ -188,7 +273,7 @@ function SupplierCard({
           )}
           <View style={[s.openBadge, { backgroundColor: supplier.isOpen ? C.accentLight : '#FFF0F0' }]}>
             <Text style={[s.openText, { color: supplier.isOpen ? C.accent : C.red }]}>
-              {supplier.isOpen ? 'Open' : 'Closed'}
+              {supplier.isOpen ? (supplier.accessory ? 'In stock' : 'Open') : supplier.accessory && supplier.hours === 'Out of stock' ? 'Sold out' : 'Closed'}
             </Text>
           </View>
           {supplier.hours ? <Text style={s.hoursText}>{supplier.hours}</Text> : null}
@@ -211,7 +296,11 @@ function SupplierCard({
           )}
         </View>
         <View style={s.cardBottomRight}>
-          <Text style={s.pricePerKg}>{fmtPrice(supplier.pricePerKg)}<Text style={s.pricePerKgUnit}> / kg</Text></Text>
+          {supplier.accessory ? (
+            <Text style={s.pricePerKg}>{fmtPrice(supplier.accessory.price)}<Text style={s.pricePerKgUnit}> each</Text></Text>
+          ) : (
+            <Text style={s.pricePerKg}>{fmtPrice(supplier.pricePerKg)}<Text style={s.pricePerKgUnit}> / kg</Text></Text>
+          )}
           {supplier.rating != null ? <Text style={s.ratingText}>⭐ {supplier.rating}</Text> : <View />}
           <View style={[s.orderArrow, !supplier.isOpen && s.orderArrowClosed]}>
             <IconSymbol name="arrow.right" size={15} color={supplier.isOpen ? '#fff' : C.dim} />
@@ -227,29 +316,52 @@ export default function SuppliersScreen() {
   const [screen, setScreen] = useState<'suppliers' | 'order'>('suppliers');
   const [selectedSupplier, setSelectedSupplier] = useState<(Supplier & { distance: number | null }) | null>(null);
 
-  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [locationLabel, setLocationLabel] = useState('Detecting your location...');
-  const [locationStatus, setLocationStatus] = useState<'loading' | 'ok' | 'denied'>('loading');
+  // Asked once at first open (components/location-prompt.tsx); the server sorts nearest first.
+  const loc = useUserLocation();
+  const userCoords = loc.manualState ? null : loc.coords;
+  const locating = loc.status === 'checking' || loc.status === 'locating';
+  const [pickState, setPickState] = useState(false);
 
   const [activeFilter, setActiveFilter] = useState('all');
+  // Search, filters and sort (lib/marketplaceFilters.ts, mirrors the website's marketplace).
+  const [search, setSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [marketFilters, setMarketFilters] = useState<MarketFilters>(EMPTY_FILTERS);
+  const [sortKey, setSortKey] = useState<SortKey>('nearest');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [recent, setRecent] = useState<ViewedItem[]>([]);
+  useEffect(() => { loadRecentlyViewed().then(setRecent); }, []);
+  useEffect(() => { loadRecentSearches().then(setRecentSearches); }, []);
+  function runSearch(term: string) {
+    setSearch(term);
+    setSearchFocused(false);
+    if (term.trim()) saveRecentSearch(term).then(setRecentSearches);
+  }
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [listState, setListState] = useState<'loading' | 'ok' | 'error'>('loading');
 
   async function loadSuppliers() {
     setListState('loading');
     try {
-      const { listings } = await marketplaceApi.listings();
+      const { listings } = await marketplaceApi.listings(loc.near, { accessories: true });
       setSuppliers(listings.map(toSupplier));
       setListState('ok');
     } catch {
       setListState('error');
     }
   }
-  useEffect(() => { void loadSuppliers(); }, []);
+  // Wait for the location check (a moment) so the list loads once, already in order.
+  const nearKey = JSON.stringify(loc.near);
+  useEffect(() => {
+    if (!locating) void loadSuppliers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nearKey, locating]);
 
   // Opened from a low-gas alert: the monitor says which cylinder size is needed and who sells it.
   // `listingId`: opened from the Saved tab, which wants that supplier's order form straight away.
-  const { deviceId, listingId } = useLocalSearchParams<{ deviceId?: string; listingId?: string }>();
+  // `gasType`: opened from the home Best Prices card, which wants the suppliers of that gas.
+  const { deviceId, listingId, gasType } = useLocalSearchParams<{ deviceId?: string; listingId?: string; gasType?: string }>();
   const [suggestion, setSuggestion] = useState<ReorderSuggestion | null>(null);
   useEffect(() => {
     if (!deviceId) return;
@@ -261,10 +373,17 @@ export default function SuppliersScreen() {
   const [activeTab, setActiveTab] = useState<'new' | 'orders'>('new');
   const [selectedSize, setSelectedSize] = useState(1);
   const [quantity, setQuantity] = useState(1);
+  // At most 10 a time; an accessory whose stock is counted, at most what is left.
+  const maxQty = selectedSupplier?.accessory?.stockQty != null ? Math.max(1, Math.min(10, selectedSupplier.accessory.stockQty)) : 10;
   // How the customer buys: a fixed cylinder size, kilograms of gas, or a naira amount.
   const [mode, setMode] = useState<'size' | 'kg' | 'amount'>('size');
   const [looseInput, setLooseInput] = useState('');
   const [placing, setPlacing] = useState(false);
+  // Offers: a promo code (applied once checked) and a referral free delivery.
+  const [promoInput, setPromoInput] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [useFree, setUseFree] = useState(false);
+  const [quote, setQuote] = useState<OrderQuote | null>(null);
 
   // Payment gateways the backend has enabled. The picker only shows when there is a choice;
   // if the list cannot be loaded the server default is used.
@@ -292,41 +411,31 @@ export default function SuppliersScreen() {
 
   const selectedAddress = savedAddresses.find((a) => a.id === selectedAddressId) ?? null;
 
-  useEffect(() => {
-    (async () => {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setLocationStatus('denied');
-        setLocationLabel('Location access denied — showing all suppliers');
-        return;
-      }
-      try {
-        const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        const { latitude: lat, longitude: lng } = pos.coords;
-        setUserCoords({ lat, lng });
-        const [place] = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
-        const area = place?.district ?? place?.subregion ?? place?.city ?? 'your area';
-        setLocationLabel(`Near ${area}`);
-      } catch {
-        setLocationLabel('Near your location');
-      }
-      setLocationStatus('ok');
-    })();
-  }, []);
-
+  // The server already sends nearest first with `distanceKm`. An older server does not:
+  // then the distance is worked out here from the vendor's location.
   const suppliersWithDist = suppliers.map((sup) => ({
     ...sup,
-    distance: userCoords && Number.isFinite(sup.lat) && Number.isFinite(sup.lng) ? haversineKm(userCoords.lat, userCoords.lng, sup.lat, sup.lng) : null,
+    distance: sup.distanceKm ?? (userCoords && Number.isFinite(sup.lat) && Number.isFinite(sup.lng) ? haversineKm(userCoords.lat, userCoords.lng, sup.lat, sup.lng) : null),
   }));
 
-  const filtered = suppliersWithDist
-    .filter((sup) => activeFilter === 'all' || sup.types.includes(activeFilter as GasType))
-    .sort((a, b) => {
-      if (a.distance === null || b.distance === null) return 0;
-      return a.distance - b.distance;
-    });
+  // The type pill narrows first; then search, filters and sort (lib/marketplaceFilters.ts).
+  // Nearest first by default; suppliers without a known location keep the server's order, at the end.
+  const byPill = suppliersWithDist.filter((sup) => activeFilter === 'all' || sup.types.includes(activeFilter as GasType));
+  const filtered = applyFilters(byPill, { ...marketFilters, q: search }, sortKey);
+  const countFor = (f: MarketFilters) => applyFilters(byPill, { ...f, q: search }, sortKey).length;
+  const brands = brandsIn(suppliersWithDist);
+  const chips = chipsFor(marketFilters);
+  const suggestions = suggestionsFor(suppliersWithDist, search);
 
   function selectSupplier(supplier: (typeof filtered)[0]) {
+    // Remembered on this phone for "Recently viewed".
+    void recordView({
+      id: supplier.id,
+      title: supplier.accessory?.title ?? `${TYPE_META[supplier.types[0]]?.label ?? 'Gas'} · ${supplier.name}`,
+      vendor: supplier.name,
+      image: supplier.imageUrl,
+      priceLabel: supplier.accessory ? fmtPrice(supplier.accessory.price) : `${fmtPrice(supplier.pricePerKg)} / kg`,
+    }).then(() => loadRecentlyViewed().then(setRecent));
     setSelectedSupplier(supplier);
     setScreen('order');
     setActiveTab('new');
@@ -359,6 +468,16 @@ export default function SuppliersScreen() {
     if (sup) selectSupplier(sup);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listingId, listState]);
+
+  // Opened from Best Prices: show the supplier list filtered to that gas type. A type with no
+  // filter pill ("Other") shows every supplier. The param is cleared once used.
+  useEffect(() => {
+    if (!gasType) return;
+    router.setParams({ gasType: undefined });
+    const type = TYPE_BY_GAS[gasType as MarketplaceListing['gasType']];
+    setActiveFilter(type && FILTERS.some((f) => f.id === type) ? type : 'all');
+    backToSuppliers();
+  }, [gasType]);
 
   // Saved items ("Save & continue shopping"). Re-read whenever an order form opens, since
   // the Saved tab can remove items in between.
@@ -421,29 +540,61 @@ export default function SuppliersScreen() {
     setShowAddForm(false);
   }
 
+  // Cart: one supplier branch at a time (lib/cart.ts). Loose gas is ordered directly, not carted.
+  const cart = useCart();
+  function addCurrentToCart(replace = false) {
+    if (!selectedSupplier) return;
+    const opt = options[selectedSize];
+    if (!opt) return;
+    const r = addToCart(
+      {
+        supplierKey: selectedSupplier.branchKey,
+        supplierName: selectedSupplier.name,
+        listingId: selectedSupplier.id,
+        title: selectedSupplier.accessory?.title ?? `${TYPE_META[selectedSupplier.types[0]]?.label ?? 'Gas'} · ${opt.size}`,
+        size: opt.size,
+        unitPrice: opt.price,
+        kind: selectedSupplier.accessory ? 'ACCESSORY' : 'GAS',
+        image: selectedSupplier.imageUrl,
+        stockQty: selectedSupplier.accessory?.stockQty ?? null,
+      },
+      quantity,
+      { replace },
+    );
+    if (r.ok) {
+      Alert.alert('Added to cart', `${quantity} × ${selectedSupplier.accessory?.title ?? opt.size} added.`, [
+        { text: 'Keep shopping', onPress: backToSuppliers },
+        { text: 'View cart', onPress: () => router.push('/order/cart' as never) },
+      ]);
+    } else if (r.reason === 'OTHER_SUPPLIER') {
+      Alert.alert(
+        'Start a new cart?',
+        `Your cart has items from ${r.supplierName}. A cart holds one supplier's items so they arrive together in one delivery. Starting a new cart removes them.`,
+        [
+          { text: 'Keep my cart', style: 'cancel' },
+          { text: 'Start a new cart', style: 'destructive', onPress: () => addCurrentToCart(true) },
+        ],
+      );
+    } else {
+      Alert.alert('Cart is full', 'Check out your cart first, then add more.');
+    }
+  }
+
   async function handlePlaceOrder() {
     if (!selectedAddressId || !selectedSupplier || !selectedAddress) return;
     setPlacing(true);
     try {
       const paymentProvider = provider ? { paymentProvider: provider } : {};
-      const result = await ordersApi.initialize(
-        mode === 'size'
-          ? {
-              listingId: selectedSupplier.id,
-              cylinderSize: cylinder.size,
-              quantity,
-              deliveryAddress: selectedAddress.fullAddress,
-              ...paymentProvider,
-            }
-          : {
-              listingId: selectedSupplier.id,
-              cylinderSize: 'Loose',
-              quantity: 1,
-              deliveryAddress: selectedAddress.fullAddress,
-              ...(mode === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }),
-              ...paymentProvider,
-            }
-      );
+      const offers = {
+        ...(promoCode && !quote?.promoError ? { promoCode } : {}),
+        ...(useFree && quote?.freeDelivery ? { useFreeDelivery: true } : {}),
+      };
+      const result = await ordersApi.initialize({
+        ...itemPayload(),
+        deliveryAddress: selectedAddress.fullAddress,
+        ...paymentProvider,
+        ...offers,
+      });
       router.push({
         pathname: '/order/payment',
         params: {
@@ -469,7 +620,35 @@ export default function SuppliersScreen() {
       : quoteByKg(looseInput, selectedSupplier?.pricePerKg ?? 0);
   const looseReady = mode === 'size' || (loose.kg > 0 && !loose.error);
   const gasCost = mode === 'size' ? cylinder.price * quantity : loose.gasCost;
-  const total = gasCost + DELIVERY_FEE;
+  // The server quote wins once it arrives (it knows the promo and the free delivery).
+  const total = quote ? quote.totalAmount : gasCost + DELIVERY_FEE;
+
+  /** What is being bought, as the order API takes it. */
+  function itemPayload() {
+    const listingId = selectedSupplier?.id ?? '';
+    return mode === 'size'
+      ? { listingId, cylinderSize: cylinder.size, quantity }
+      : { listingId, cylinderSize: 'Loose', quantity: 1, ...(mode === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) };
+  }
+
+  // Re-quote when the order or the offers change (debounced). A failed quote just
+  // falls back to the local estimate; the server checks everything again at payment.
+  const quoteKey = selectedSupplier && looseReady
+    ? JSON.stringify([selectedSupplier.id, mode, cylinder.size, quantity, loose.kg, loose.gasCost, promoCode, useFree])
+    : '';
+  useEffect(() => {
+    if (!quoteKey) { setQuote(null); return; }
+    let cancelled = false;
+    const t = setTimeout(() => {
+      ordersApi
+        .quote({ ...itemPayload(), ...(promoCode ? { promoCode } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
+        .then((q) => { if (!cancelled) setQuote(q); })
+        .catch(() => { if (!cancelled) setQuote(null); });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(t); };
+    // itemPayload reads the same values that make up quoteKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteKey]);
 
   // ── Supplier List ───────────────────────────────────────────────────────────
   if (screen === 'suppliers') {
@@ -484,22 +663,79 @@ export default function SuppliersScreen() {
           </TouchableOpacity>
           <View style={{ flex: 1 }}>
             <Text style={s.headerTitle}>Find a Supplier</Text>
-            <Text style={s.headerSub}>{listState === 'loading' ? 'Loading suppliers…' : `${filtered.length} supplier${filtered.length !== 1 ? 's' : ''} available`}</Text>
+            <Text style={s.headerSub}>{listState === 'loading' ? 'Loading suppliers…' : `${filtered.length} result${filtered.length !== 1 ? 's' : ''}`}</Text>
           </View>
-          <View style={s.headerBadge}>
-            <IconSymbol name="location.fill" size={18} color={C.accent} />
-          </View>
+          <TouchableOpacity style={s.headerBadge} onPress={() => router.push('/order/cart' as never)} activeOpacity={0.7}
+            accessibilityLabel={cartCount(cart) ? `Cart, ${cartCount(cart)} items` : 'Cart'}>
+            <IconSymbol name="cart.fill" size={18} color={C.accent} />
+            {cartCount(cart) > 0 && (
+              <View style={s.cartBadge}><Text style={s.cartBadgeText}>{cartCount(cart) > 99 ? '99+' : cartCount(cart)}</Text></View>
+            )}
+          </TouchableOpacity>
         </View>
 
         <View style={s.locationBar}>
-          {locationStatus === 'loading' ? (
+          {locating ? (
             <ActivityIndicator size="small" color={C.accent} />
           ) : (
-            <IconSymbol name="location.fill" size={13} color={locationStatus === 'ok' ? C.accent : C.muted} />
+            <IconSymbol name="location.fill" size={13} color={loc.near ? C.accent : C.muted} />
           )}
-          <Text style={[s.locationText, locationStatus === 'denied' && { color: C.muted }]}>
-            {locationLabel}
+          <Text style={[s.locationText, { flex: 1 }, !loc.near && { color: C.muted }]} numberOfLines={1}>
+            {locationLabel(loc)}
           </Text>
+          <TouchableOpacity onPress={() => setPickState(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} activeOpacity={0.7}>
+            <Text style={[s.locationText, { color: C.accent, fontWeight: '700' }]}>Change</Text>
+          </TouchableOpacity>
+        </View>
+        <StatePicker visible={pickState} onClose={() => setPickState(false)} />
+
+        {/* Search with suggestions and recent searches */}
+        <View style={s.searchWrap}>
+          <View style={s.searchBox}>
+            <IconSymbol name="magnifyingglass" size={16} color={C.muted} />
+            <TextInput
+              style={s.searchInput}
+              value={search}
+              onChangeText={(t) => { setSearch(t); setSearchFocused(true); }}
+              onFocus={() => setSearchFocused(true)}
+              onSubmitEditing={() => runSearch(search)}
+              placeholder="Search gas, accessories, brands, suppliers"
+              placeholderTextColor={C.dim}
+              returnKeyType="search"
+              accessibilityLabel="Search suppliers and products"
+            />
+            {!!search && (
+              <TouchableOpacity onPress={() => setSearch('')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }} accessibilityLabel="Clear search">
+                <IconSymbol name="xmark.circle.fill" size={18} color={C.dim} />
+              </TouchableOpacity>
+            )}
+          </View>
+          {searchFocused && (suggestions.length > 0 || (!search.trim() && recentSearches.length > 0)) && (
+            <View style={[s.suggestBox, cardShadow]}>
+              {search.trim() ? (
+                suggestions.map((sg) => (
+                  <TouchableOpacity key={`${sg.kind}:${sg.label}`} style={s.suggestItem} onPress={() => runSearch(sg.label)} activeOpacity={0.7}>
+                    <Text style={s.suggestItemText} numberOfLines={1}>{sg.label}</Text>
+                    <Text style={s.suggestItemKind}>{sg.kind}</Text>
+                  </TouchableOpacity>
+                ))
+              ) : (
+                <>
+                  <View style={s.recentHead}>
+                    <Text style={s.suggestItemKind}>Recent searches</Text>
+                    <TouchableOpacity onPress={() => { clearRecentSearches(); setRecentSearches([]); }}>
+                      <Text style={[s.suggestItemKind, { color: C.accent }]}>Clear</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {recentSearches.map((r) => (
+                    <TouchableOpacity key={r} style={s.suggestItem} onPress={() => runSearch(r)} activeOpacity={0.7}>
+                      <Text style={s.suggestItemText} numberOfLines={1}>{r}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </>
+              )}
+            </View>
+          )}
         </View>
 
         <ScrollView
@@ -508,6 +744,17 @@ export default function SuppliersScreen() {
           contentContainerStyle={s.filterRow}
           style={s.filterScroll}
         >
+          <TouchableOpacity
+            style={[s.filterPill, activeCount(marketFilters) > 0 && s.filterPillActive, { flexDirection: 'row', alignItems: 'center', gap: 6 }]}
+            onPress={() => { setSearchFocused(false); setSheetOpen(true); }}
+            activeOpacity={0.7}
+            accessibilityLabel="Filter and sort"
+          >
+            <IconSymbol name="line.3.horizontal" size={14} color={activeCount(marketFilters) > 0 ? '#fff' : C.muted} />
+            <Text style={[s.filterPillText, activeCount(marketFilters) > 0 && s.filterPillTextActive]}>
+              Filters{activeCount(marketFilters) > 0 ? ` (${activeCount(marketFilters)})` : ''}
+            </Text>
+          </TouchableOpacity>
           {FILTERS.map((f) => (
             <TouchableOpacity
               key={f.id}
@@ -522,7 +769,40 @@ export default function SuppliersScreen() {
           ))}
         </ScrollView>
 
-        <ScrollView contentContainerStyle={s.listContainer} showsVerticalScrollIndicator={false}>
+        {(chips.length > 0 || sortKey !== 'nearest') && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow} style={{ flexGrow: 0 }}>
+            {sortKey !== 'nearest' && (
+              <TouchableOpacity style={s.activeChip} onPress={() => setSortKey('nearest')} activeOpacity={0.7} accessibilityLabel={`Sorted by ${SORT_LABEL[sortKey]}. Tap to sort nearest first`}>
+                <Text style={s.activeChipText}>{SORT_LABEL[sortKey]}  ✕</Text>
+              </TouchableOpacity>
+            )}
+            {chips.map((c) => (
+              <TouchableOpacity key={c.key} style={s.activeChip} onPress={() => setMarketFilters(c.without)} activeOpacity={0.7} accessibilityLabel={`Remove filter ${c.label}`}>
+                <Text style={s.activeChipText}>{c.label}  ✕</Text>
+              </TouchableOpacity>
+            ))}
+            {chips.length > 0 && (
+              <TouchableOpacity onPress={() => setMarketFilters(EMPTY_FILTERS)} activeOpacity={0.7} style={{ justifyContent: 'center' }}>
+                <Text style={[s.activeChipText, { color: C.muted, textDecorationLine: 'underline' }]}>Clear all</Text>
+              </TouchableOpacity>
+            )}
+          </ScrollView>
+        )}
+
+        <MarketFilterSheet
+          visible={sheetOpen}
+          value={marketFilters}
+          sort={sortKey}
+          brands={brands}
+          hasLocation={suppliersWithDist.some((x) => x.distance != null)}
+          showGas={activeFilter !== 'accessory'}
+          showAccessories={activeFilter === 'all' || activeFilter === 'accessory'}
+          countFor={countFor}
+          onClose={() => setSheetOpen(false)}
+          onApply={(f, sk) => { setMarketFilters(f); setSortKey(sk); setSheetOpen(false); }}
+        />
+
+        <ScrollView contentContainerStyle={s.listContainer} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" onScrollBeginDrag={() => setSearchFocused(false)}>
           {suggestion && (
             <View style={[s.suggestCard, cardShadow]}>
               {suggestion.hasOpenOrder ? (
@@ -557,13 +837,42 @@ export default function SuppliersScreen() {
               )}
             </View>
           )}
+          {!search && chips.length === 0 && <Banners placement="MARKETPLACE" />}
+          {!search && chips.length === 0 && recent.some((r) => suppliersWithDist.some((x) => x.id === r.id)) && (
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={s.recentTitle}>Recently viewed</Text>
+                <TouchableOpacity onPress={() => { clearRecentlyViewed(); setRecent([]); }}>
+                  <Text style={{ color: C.muted, fontSize: 12 }}>Clear</Text>
+                </TouchableOpacity>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                {recent.map((r) => {
+                  const sup = suppliersWithDist.find((x) => x.id === r.id);
+                  if (!sup) return null;
+                  return (
+                    <TouchableOpacity key={r.id} style={[s.recentCard, cardShadow]} onPress={() => selectSupplier(sup)} activeOpacity={0.85}>
+                      {r.image ? <Image source={{ uri: r.image }} style={s.recentImg} /> : <View style={[s.recentImg, { backgroundColor: C.accentLight }]} />}
+                      <Text style={s.recentName} numberOfLines={2}>{r.title}</Text>
+                      <Text style={s.recentPrice}>{r.priceLabel}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          )}
           {filtered.length === 0 ? (
             <View style={s.emptyState}>
               <View style={s.emptyIconCircle}>
                 <IconSymbol name="location.fill" size={32} color={C.dim} />
               </View>
               <Text style={s.emptyTitle}>{listState === 'loading' ? 'Loading…' : listState === 'error' ? 'Could not load suppliers' : 'No suppliers found'}</Text>
-              <Text style={s.emptySubtitle}>{listState === 'error' ? 'Check your connection and tap to retry' : 'Try selecting a different category'}</Text>
+              <Text style={s.emptySubtitle}>{listState === 'error' ? 'Check your connection and tap to retry' : search || chips.length ? 'Nothing matches. Try a broader search or remove a filter.' : 'Try selecting a different category'}</Text>
+              {listState !== 'error' && (!!search || chips.length > 0) && (
+                <TouchableOpacity onPress={() => { setSearch(''); setMarketFilters(EMPTY_FILTERS); }} style={{ marginTop: 12 }}>
+                  <Text style={{ color: C.accent, fontWeight: '600' }}>Clear search and filters</Text>
+                </TouchableOpacity>
+              )}
               {listState === 'error' && (
                 <TouchableOpacity onPress={loadSuppliers} style={{ marginTop: 12 }}>
                   <Text style={{ color: C.accent, fontWeight: '600' }}>Retry</Text>
@@ -615,8 +924,10 @@ export default function SuppliersScreen() {
             )}
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={s.stripName}>{selectedSupplier.name}</Text>
-            <Text style={s.stripAddr} numberOfLines={1}>{selectedSupplier.address}</Text>
+            <Text style={s.stripName}>{selectedSupplier.accessory?.title ?? selectedSupplier.name}</Text>
+            <Text style={s.stripAddr} numberOfLines={1}>
+              {selectedSupplier.accessory ? `From ${selectedSupplier.name}` : selectedSupplier.address}
+            </Text>
           </View>
           {selectedSupplier.distance !== null && (
             <Text style={s.stripDist}>{fmtDist(selectedSupplier.distance as number)}</Text>
@@ -662,7 +973,7 @@ export default function SuppliersScreen() {
           {mode === 'size' ? (
             <>
             <View style={[s.card, cardShadow]}>
-              <Text style={s.cardTitle}>Select Cylinder Size</Text>
+              <Text style={s.cardTitle}>{selectedSupplier?.accessory ? 'Item' : 'Select Cylinder Size'}</Text>
               <View style={s.sizeGrid}>
                 {options.map((c, i) => (
                   <TouchableOpacity key={c.size}
@@ -688,10 +999,10 @@ export default function SuppliersScreen() {
                 </TouchableOpacity>
                 <Text style={s.qtyNum}>{quantity}</Text>
                 <TouchableOpacity
-                  style={[s.qtyBtn, quantity >= 10 && s.qtyBtnDisabled]}
-                  onPress={() => setQuantity((q) => Math.min(10, q + 1))}
-                  disabled={quantity >= 10} activeOpacity={0.7}>
-                  <IconSymbol name="plus" size={20} color={quantity >= 10 ? C.dim : C.accent} />
+                  style={[s.qtyBtn, quantity >= maxQty && s.qtyBtnDisabled]}
+                  onPress={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+                  disabled={quantity >= maxQty} activeOpacity={0.7}>
+                  <IconSymbol name="plus" size={20} color={quantity >= maxQty ? C.dim : C.accent} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -760,8 +1071,59 @@ export default function SuppliersScreen() {
             </View>
             <View style={s.summaryRow}>
               <Text style={s.summaryLabel}>Delivery fee</Text>
-              <Text style={s.summaryValue}>{fmtPrice(DELIVERY_FEE)}</Text>
+              <Text style={[s.summaryValue, quote?.freeDelivery && { textDecorationLine: 'line-through', color: C.muted }]}>
+                {fmtPrice(quote?.deliveryFee ?? DELIVERY_FEE)}
+              </Text>
             </View>
+            {!!quote?.freeDelivery && (
+              <View style={s.summaryRow}>
+                <Text style={[s.summaryLabel, { color: C.accent }]}>Free delivery (invite reward)</Text>
+                <Text style={[s.summaryValue, { color: C.accent }]}>−{fmtPrice(quote.deliveryFee)}</Text>
+              </View>
+            )}
+            {!!quote && quote.promoDiscount > 0 && (
+              <View style={s.summaryRow}>
+                <Text style={[s.summaryLabel, { color: C.accent }]}>Promo {promoCode}</Text>
+                <Text style={[s.summaryValue, { color: C.accent }]}>−{fmtPrice(quote.promoDiscount)}</Text>
+              </View>
+            )}
+
+            <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+              <TextInput
+                style={s.promoInput}
+                value={promoInput}
+                onChangeText={(t) => setPromoInput(t.toUpperCase())}
+                placeholder="Promo code"
+                placeholderTextColor={C.muted}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={20}
+              />
+              {promoCode ? (
+                <TouchableOpacity style={s.promoBtn} onPress={() => { setPromoCode(''); setPromoInput(''); }}>
+                  <Text style={s.promoBtnText}>Remove</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  style={[s.promoBtn, !promoInput.trim() && { opacity: 0.5 }]}
+                  disabled={!promoInput.trim()}
+                  onPress={() => setPromoCode(promoInput.trim())}>
+                  <Text style={s.promoBtnText}>Apply</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            {!!promoCode && !!quote?.promoError && <Text style={{ color: C.red, fontSize: 12, marginTop: 4 }}>{quote.promoError}</Text>}
+            {(quote?.freeDeliveryCredits ?? 0) > 0 && (
+              <TouchableOpacity
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}
+                onPress={() => setUseFree((v) => !v)}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: useFree }}>
+                <IconSymbol name={useFree ? 'checkmark.circle.fill' : 'checkmark.circle'} size={20} color={C.accent} />
+                <Text style={{ color: C.text, fontSize: 13 }}>Use a free delivery ({quote?.freeDeliveryCredits} left)</Text>
+              </TouchableOpacity>
+            )}
+
             <View style={[s.summaryRow, s.summaryTotal]}>
               <Text style={s.summaryTotalLabel}>Total</Text>
               <Text style={s.summaryTotalValue}>{fmtPrice(total)}</Text>
@@ -810,6 +1172,18 @@ export default function SuppliersScreen() {
                 </>}
           </TouchableOpacity>
 
+          {mode === 'size' && (
+            <TouchableOpacity
+              style={[s.saveBtn, placing && { opacity: 0.55 }]}
+              onPress={() => addCurrentToCart()}
+              disabled={placing || !selectedSupplier?.isOpen}
+              activeOpacity={0.85}
+              accessibilityRole="button">
+              <IconSymbol name="cart.fill" size={18} color={C.accent} />
+              <Text style={s.saveBtnText}>Add to cart</Text>
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={[s.saveBtn, (savingItem || placing) && { opacity: 0.55 }]}
             onPress={saveAndContinue}
@@ -818,6 +1192,15 @@ export default function SuppliersScreen() {
             <IconSymbol name={isSaved ? 'bookmark.fill' : 'bookmark'} size={18} color={C.accent} />
             <Text style={s.saveBtnText}>{isSaved ? 'Saved · Continue shopping' : 'Save & continue shopping'}</Text>
           </TouchableOpacity>
+          {selectedSupplier && (
+            <ProductExtras
+              listingId={selectedSupplier.id}
+              title={selectedSupplier.accessory?.title ?? options[selectedSize]?.size ?? 'Gas'}
+              supplier={selectedSupplier.name}
+              isAccessory={!!selectedSupplier.accessory}
+              soldOut={!selectedSupplier.inStock}
+            />
+          )}
           {isSaved && (
             <TouchableOpacity onPress={removeSaved} disabled={savingItem} activeOpacity={0.7} style={s.unsaveBtn}>
               <Text style={s.unsaveText}>Remove from saved</Text>
@@ -976,6 +1359,23 @@ const s = StyleSheet.create({
   },
   locationText: { color: C.text, fontSize: 13, fontWeight: '500', flex: 1 },
 
+  searchWrap: { paddingHorizontal: 16, marginBottom: 8, zIndex: 10 },
+  searchBox: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderRadius: 14,
+    borderWidth: 1, borderColor: C.border, paddingHorizontal: 12, minHeight: 46,
+  },
+  searchInput: { flex: 1, color: C.text, fontSize: 14, paddingVertical: 10 },
+  suggestBox: {
+    position: 'absolute', top: 50, left: 16, right: 16, backgroundColor: C.card, borderRadius: 14,
+    borderWidth: 1, borderColor: C.border, paddingVertical: 4, zIndex: 20,
+  },
+  suggestItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 14, paddingVertical: 11 },
+  suggestItemText: { color: C.text, fontSize: 14, flex: 1 },
+  suggestItemKind: { color: C.muted, fontSize: 12 },
+  recentHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 8 },
+  chipRow: { gap: 8, paddingHorizontal: 16, paddingBottom: 8 },
+  activeChip: { borderRadius: 999, borderWidth: 1, borderColor: C.accent + '66', backgroundColor: C.accentLight, paddingHorizontal: 12, paddingVertical: 6 },
+  activeChipText: { color: C.accent, fontSize: 12, fontWeight: '700' },
   filterScroll: {
     flexGrow: 0,
     flexShrink: 0,
@@ -1176,6 +1576,12 @@ const s = StyleSheet.create({
   qtyBtnDisabled: { backgroundColor: C.surface, borderColor: C.border },
   qtyNum: { color: C.text, fontSize: 30, fontWeight: '800', minWidth: 44, textAlign: 'center' },
 
+  promoInput: {
+    flex: 1, borderWidth: 1.5, borderColor: C.border, borderRadius: 12, paddingHorizontal: 12, minHeight: 42,
+    color: C.text, fontSize: 14, letterSpacing: 1,
+  },
+  promoBtn: { borderWidth: 1.5, borderColor: C.accent, borderRadius: 12, paddingHorizontal: 14, justifyContent: 'center' },
+  promoBtnText: { color: C.accent, fontWeight: '700', fontSize: 13 },
   summaryRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1226,6 +1632,17 @@ const s = StyleSheet.create({
     marginTop: 4,
   },
   placeBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  recentTitle: { color: C.text, fontSize: 15, fontWeight: '800' },
+  featuredTag: { color: '#8A5300', fontSize: 11, fontWeight: '800', marginTop: 1 },
+  recentCard: { width: 130, backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.border, padding: 8, gap: 4 },
+  recentImg: { width: '100%', height: 70, borderRadius: 10 },
+  recentName: { color: C.text, fontSize: 12, fontWeight: '700' },
+  recentPrice: { color: C.accent, fontSize: 12, fontWeight: '800' },
+  cartBadge: {
+    position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 4,
+    backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center',
+  },
+  cartBadgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
   saveBtn: {
     backgroundColor: C.accentLight,
     borderWidth: 1.5,

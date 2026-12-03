@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
 import { companyApi, FleetDelivery } from '@/lib/api';
+import { orderLabel } from '@/lib/orderLabel';
 
 const C = {
   bg: '#EDF7ED', card: '#FFFFFF', border: '#E0EEE0', text: '#1A2E1A', muted: '#7A9A7A',
@@ -51,7 +52,7 @@ export default function FleetDeliveriesScreen() {
           <Text style={s.cardTitle}>#{o.id.slice(0, 8).toUpperCase()}</Text>
           <View style={[s.pill, { backgroundColor: st.bg }]}><Text style={[s.pillText, { color: st.color }]}>{st.label}</Text></View>
         </View>
-        <Text style={s.line}>{o.quantity} × {o.cylinderSize}{o.vendor ? ` · ${o.vendor.businessName}` : ''}</Text>
+        <Text style={s.line}>{orderLabel(o)}{o.vendor ? ` · ${o.vendor.businessName}` : ''}</Text>
         <Text style={s.muted}>{o.rider ? `Rider: ${o.rider.user.name}` : 'No rider'} · for {o.consumer.name}</Text>
         <Text style={s.muted}>{o.deliveryAddress}</Text>
       </View>

@@ -7,6 +7,7 @@ import { homeRouteFor } from '@/lib/home-route';
 import Sidebar from '@/components/dashboard/Sidebar';
 import Topbar from '@/components/dashboard/Topbar';
 import ApprovalBanner from '@/components/dashboard/ApprovalBanner';
+import BillingBanner from '@/components/dashboard/BillingBanner';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -44,6 +45,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <main className="flex-1 overflow-auto">
           <div className="px-4 py-6 md:px-6 md:py-8">
             <ApprovalBanner />
+            <BillingBanner />
             {children}
           </div>
         </main>

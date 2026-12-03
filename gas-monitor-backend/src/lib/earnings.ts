@@ -32,6 +32,7 @@ export async function recordEarning(orderId: string): Promise<boolean> {
       status: true,
       totalAmount: true,
       deliveryFee: true,
+      discountAmount: true,
       vendorSettledByGateway: true,
       vendorSplitAmount: true,
       vendorId: true,
@@ -45,7 +46,8 @@ export async function recordEarning(orderId: string): Promise<boolean> {
 
   // The delivery fee belongs to the platform (and the rider), so commission is taken on
   // the gas alone. Orders placed before the fee was recorded (deliveryFee 0) keep the old maths.
-  const gas = round2(order.totalAmount - order.deliveryFee);
+  // A promo or free delivery is paid by 4FG, so it is added back: the vendor earns on the full gas price.
+  const gas = round2(order.totalAmount + (order.discountAmount ?? 0) - order.deliveryFee);
 
   let amounts: ReturnType<typeof splitOrder>;
   let status: 'AVAILABLE' | 'SETTLED' = 'AVAILABLE';

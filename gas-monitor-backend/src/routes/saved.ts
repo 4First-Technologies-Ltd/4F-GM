@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
-import { publicSelect, publicWhere, toPublic } from './marketplace';
+import { publicSelect, publicWhereFor, toPublic } from './marketplace';
+import { isReviewer } from '../lib/reviewAccess';
 
 /**
  * Saved items at /api/saved: marketplace listings a signed-in user saved to come back to.
@@ -24,7 +25,7 @@ router.get(
   '/ids',
   asyncHandler(async (req, res) => {
     const rows = await prisma.savedListing.findMany({
-      where: { userId: req.user!.sub, listing: publicWhere },
+      where: { userId: req.user!.sub, listing: publicWhereFor(await isReviewer(req.user!.sub)) },
       select: { listingId: true },
       orderBy: { createdAt: 'desc' },
       take: MAX_SAVED
@@ -37,7 +38,7 @@ router.get(
   '/',
   asyncHandler(async (req, res) => {
     const rows = await prisma.savedListing.findMany({
-      where: { userId: req.user!.sub, listing: publicWhere },
+      where: { userId: req.user!.sub, listing: publicWhereFor(await isReviewer(req.user!.sub)) },
       select: { createdAt: true, listing: { select: publicSelect } },
       orderBy: { createdAt: 'desc' },
       take: MAX_SAVED
@@ -53,7 +54,7 @@ router.put(
     const userId = req.user!.sub;
     const listingId = req.params.listingId;
 
-    const listing = await prisma.gasListing.findFirst({ where: { ...publicWhere, id: listingId }, select: { id: true } });
+    const listing = await prisma.gasListing.findFirst({ where: { ...publicWhereFor(await isReviewer(req.user!.sub)), id: listingId }, select: { id: true } });
     if (!listing) return res.status(404).json({ error: 'Listing not found' });
 
     const already = await prisma.savedListing.findUnique({

@@ -6,6 +6,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { authApi, companyApi, CompanyProfile } from '@/lib/api';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
 
 const C = {
@@ -57,6 +58,7 @@ export default function CompanyAccountScreen() {
         </TouchableOpacity>
         <SwitchRoleLink />
         <ReportBugLink />
+        <PrivacyLink />
         <DeleteAccountLink businessAccount />
       </ScrollView>
     </SafeAreaView>

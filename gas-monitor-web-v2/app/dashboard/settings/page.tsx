@@ -4,7 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { authApi, type UpdateProfilePayload } from '@/lib/api';
+import { authApi, type ReauthProof, type UpdateProfilePayload } from '@/lib/api';
+import { needsProviderConfirm, ProviderConfirm } from '@/components/auth/ProviderConfirm';
 import { Button } from '@/components/motion/button/base';
 import { Input } from '@/components/motion/input';
 import { AlertCircle, Check } from 'lucide-react';
@@ -49,6 +50,73 @@ function Switch({
   );
 }
 
+/** NDPA: marketing consent, usage analytics, and a copy of the account's data. */
+function PrivacySection({
+  user,
+  saving,
+  save
+}: {
+  user: { marketingOptIn?: boolean; analyticsOptIn?: boolean };
+  saving: boolean;
+  save: (patch: UpdateProfilePayload) => void;
+}) {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  async function download() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const blob = await authApi.exportMyData();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `4fg-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Could not download your data.');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <div className="rounded-2xl bg-card border border-border p-6 md:p-8">
+      <h2 className="text-xl font-semibold text-foreground mb-2">Privacy and your data</h2>
+      <p className="text-sm text-muted-foreground mb-6">
+        How we use your data is set out in the <Link href="/privacy" className="text-primary underline underline-offset-2">Privacy Policy</Link>.
+      </p>
+      <div className="divide-y divide-border -my-4">
+        <div className="py-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="font-medium text-foreground">Offers and gas-saving tips</p>
+            <p className="text-sm text-muted-foreground">Occasional emails from 4FG. Order, account and safety messages come either way.</p>
+          </div>
+          <Switch label="Offers and gas-saving tips" checked={!!user.marketingOptIn} disabled={saving} onChange={(next) => save({ marketingOptIn: next })} />
+        </div>
+        <div className="py-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="font-medium text-foreground">Help improve the app</p>
+            <p className="text-sm text-muted-foreground">Records which app screens are opened, never what you type.</p>
+          </div>
+          <Switch label="Help improve the app" checked={user.analyticsOptIn !== false} disabled={saving} onChange={(next) => save({ analyticsOptIn: next })} />
+        </div>
+        <div className="py-4">
+          <p className="font-medium text-foreground">Download my data</p>
+          <p className="text-sm text-muted-foreground mb-3">
+            A copy of everything 4FG holds about you, as a file. Passwords and codes are never included, and bank account numbers are shortened.
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={exporting} onClick={download}>
+            {exporting ? 'Preparing…' : 'Download my data'}
+          </Button>
+          {exportError && <p className="mt-2 text-sm text-destructive" role="alert">{exportError}</p>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const [deleting, setDeleting] = useState(false);
   const [deletePassword, setDeletePassword] = useState('');
@@ -87,10 +155,15 @@ export default function SettingsPage() {
 
   async function handleDelete(e: React.FormEvent) {
     e.preventDefault();
+    await deleteWith({ password: deletePassword });
+  }
+
+  /** A password, or for Google/Apple-only accounts a fresh sign-in with that provider. */
+  async function deleteWith(proof: ReauthProof) {
     setDeleteError(null);
     setDeleteBusy(true);
     try {
-      await authApi.deleteAccount(deletePassword);
+      await authApi.deleteAccount(proof);
       // The server already ended every session; this clears the in-memory user.
       await logout();
       router.push('/');
@@ -156,6 +229,8 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      <PrivacySection user={user} saving={saving} save={save} />
+
       <div className="rounded-2xl bg-card border border-border p-6 md:p-8">
         <h2 className="text-xl font-semibold text-foreground mb-2">Session</h2>
         <p className="text-sm text-muted-foreground mb-4">Sign out of 4FG Smart Gas Monitor on this device.</p>
@@ -178,16 +253,20 @@ export default function SettingsPage() {
           </Button>
         ) : (
           <form onSubmit={handleDelete} noValidate className="space-y-4 max-w-sm">
-            <Input
-              label="Enter your password to confirm"
-              id="delete-password"
-              type="password"
-              value={deletePassword}
-              onChange={setDeletePassword}
-              error={false}
-              required
-              classNames={{ root: 'w-full' }}
-            />
+            {needsProviderConfirm(user) ? (
+              <ProviderConfirm user={user} onProof={deleteWith} onError={setDeleteError} disabled={deleteBusy} />
+            ) : (
+              <Input
+                label="Enter your password to confirm"
+                id="delete-password"
+                type="password"
+                value={deletePassword}
+                onChange={setDeletePassword}
+                error={false}
+                required
+                classNames={{ root: 'w-full' }}
+              />
+            )}
             {deleteError && (
               <div className="text-sm text-destructive flex items-start gap-2" role="alert">
                 <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
@@ -195,9 +274,11 @@ export default function SettingsPage() {
               </div>
             )}
             <div className="flex gap-2">
-              <Button type="submit" variant="primary" size="sm" disabled={!deletePassword || deleteBusy}>
-                {deleteBusy ? 'Deleting…' : 'Permanently delete'}
-              </Button>
+              {!needsProviderConfirm(user) && (
+                <Button type="submit" variant="primary" size="sm" disabled={!deletePassword || deleteBusy}>
+                  {deleteBusy ? 'Deleting…' : 'Permanently delete'}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="ghost"

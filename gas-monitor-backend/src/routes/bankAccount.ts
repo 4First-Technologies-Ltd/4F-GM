@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import bcrypt from 'bcryptjs';
+import { confirmIdentity, hasProof, proofHint, reauthFields } from '../lib/reauth';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
@@ -80,7 +80,8 @@ router.get(
 const accountSchema = z.object({
   bankCode: z.string().min(2).max(10),
   accountNumber: z.string().regex(/^\d{10}$/, 'Account number must be 10 digits'),
-  password: z.string().min(1, 'Enter your password to confirm')
+  // A password, or a fresh Google/Apple token for accounts that have no password.
+  ...reauthFields
 });
 
 router.put(
@@ -90,15 +91,23 @@ router.put(
   asyncHandler(async (req, res) => {
     const parsed = accountSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-    const { bankCode, accountNumber, password } = parsed.data;
+    const { bankCode, accountNumber, ...proof } = parsed.data;
 
     const owner = await loadOwner(req.user!.sub, res);
     if (!owner) return;
 
-    const user = await prisma.user.findUnique({ where: { id: req.user!.sub }, select: { password: true } });
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.sub },
+      select: { password: true, passwordSet: true, googleId: true, appleId: true }
+    });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!hasProof(proof)) return res.status(400).json({ error: proofHint(user), code: 'REAUTH_REQUIRED' });
     // 403, not 401: the app treats 401 as an expired session and signs the user out.
-    if (!user || !(await bcrypt.compare(password, user.password))) {
-      return res.status(403).json({ error: 'Incorrect password', code: 'WRONG_PASSWORD' });
+    if (!(await confirmIdentity(user, proof))) {
+      return res.status(403).json({
+        error: proof.password ? 'Incorrect password' : 'Could not confirm it is you. Please try again.',
+        code: 'WRONG_PASSWORD'
+      });
     }
 
     // Money may already be on its way to the old account.

@@ -99,7 +99,8 @@ export function VendorEarnings() {
                     {formatNaira(e.grossAmount)} gas − {formatNaira(e.commissionAmount)} commission ({e.commissionPercent}%)
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {new Date(e.createdAt).toLocaleDateString()} · {e.order.cylinderSize} × {e.order.quantity}
+                    {new Date(e.createdAt).toLocaleDateString()} ·{' '}
+                    {e.order ? `${e.order.cylinderSize} × ${e.order.quantity}` : `Call-out: ${e.serviceRequest?.service.title ?? 'service visit'}`}
                   </p>
                 </div>
                 <span className={`shrink-0 px-3 py-1 rounded-full text-xs font-medium ${s.className}`}>{s.text}</span>

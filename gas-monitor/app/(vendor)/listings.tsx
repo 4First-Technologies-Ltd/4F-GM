@@ -9,7 +9,11 @@ import { useFocusEffect } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { vendorApi, Branch, GasListing, GasType } from '@/lib/api';
 import { ApprovalBanner } from '@/components/approval-banner';
+import { BillingBanner } from '@/components/billing-banner';
 import { pickVendorImage } from '@/lib/pickVendorImage';
+import { AccessoryForm, ACCESSORY_CATEGORY_LABEL } from '@/components/accessory-form';
+import { getSavedUser } from '@/lib/storage';
+import type { ApiUser } from '@/lib/api';
 import { useDrawer } from './_layout';
 
 const C = {
@@ -78,9 +82,12 @@ function ListingCard({
   onDelete: () => void;
   onToggleStock: () => void;
 }) {
+  const accessory = listing.kind === 'ACCESSORY';
   const meta = GAS_TYPES.find((g) => g.id === listing.gasType);
-  const label = listing.customName ?? meta?.label ?? listing.gasType;
-  const color = meta?.color ?? C.muted;
+  const label = accessory
+    ? ACCESSORY_CATEGORY_LABEL[listing.accessoryCategory ?? 'OTHER']
+    : listing.customName ?? meta?.label ?? listing.gasType;
+  const color = accessory ? '#00838F' : meta?.color ?? C.muted;
 
   return (
     <View style={[lc.card, cardShadow]}>
@@ -97,7 +104,17 @@ function ListingCard({
         </View>
       </View>
 
+      {accessory ? (
+        <>
+          <Text style={{ color: C.text, fontSize: 15, fontWeight: '800' }}>{listing.title}</Text>
+          <Text style={lc.price}>₦{(listing.price ?? 0).toLocaleString()} each</Text>
+          <Text style={{ color: C.muted, fontSize: 12 }}>
+            {[listing.brand, listing.stockQty != null ? `${listing.stockQty} in stock` : 'Stock not counted'].filter(Boolean).join(' · ')}
+          </Text>
+        </>
+      ) : (
       <Text style={lc.price}>₦{listing.pricePerKg.toLocaleString()} / kg</Text>
+      )}
       {listing.sellsLoose ? <Text style={{ color: C.muted, fontSize: 12 }}>Sold loose by kg or amount</Text> : null}
 
       <View style={lc.sizesRow}>
@@ -363,6 +380,9 @@ export default function ListingsScreen() {
   const [editTarget, setEditTarget] = useState<GasListing | null>(null);
   const [formLoading, setFormLoading] = useState(false);
   const [formApiErr, setFormApiErr] = useState('');
+  const [formKind, setFormKind] = useState<'GAS' | 'ACCESSORY'>('GAS');
+  // A business billed by subscription sells accessories and services, not gas.
+  const [gasAllowed, setGasAllowed] = useState(true);
 
   async function loadListings() {
     try {
@@ -374,7 +394,10 @@ export default function ListingsScreen() {
     }
   }
 
-  useFocusEffect(useCallback(() => { loadListings(); }, []));
+  useFocusEffect(useCallback(() => {
+    loadListings();
+    getSavedUser<ApiUser>().then((u) => setGasAllowed(u?.vendorBillingModel !== 'SUBSCRIPTION'));
+  }, []));
 
   async function handleSubmit(form: ListingForm) {
     setFormLoading(true);
@@ -436,15 +459,26 @@ export default function ListingsScreen() {
     }
   }
 
-  function openAdd() {
+  function openForm(kind: 'GAS' | 'ACCESSORY') {
     setEditTarget(null);
     setFormApiErr('');
+    setFormKind(kind);
     setView('form');
+  }
+
+  function openAdd() {
+    if (!gasAllowed) return openForm('ACCESSORY');
+    Alert.alert('What are you adding?', undefined, [
+      { text: 'Gas', onPress: () => openForm('GAS') },
+      { text: 'Accessory', onPress: () => openForm('ACCESSORY') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   }
 
   function openEdit(listing: GasListing) {
     setEditTarget(listing);
     setFormApiErr('');
+    setFormKind(listing.kind === 'ACCESSORY' ? 'ACCESSORY' : 'GAS');
     setView('form');
   }
 
@@ -472,7 +506,11 @@ export default function ListingsScreen() {
           <IconSymbol name="line.3.horizontal" size={22} color={C.accent} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={s.headerTitle}>{view === 'form' ? (editTarget ? 'Edit Listing' : 'Add Listing') : 'My Listings'}</Text>
+          <Text style={s.headerTitle}>
+            {view === 'form'
+              ? `${editTarget ? 'Edit' : 'Add'} ${formKind === 'ACCESSORY' ? 'Accessory' : 'Listing'}`
+              : 'My Listings'}
+          </Text>
           {view === 'list' && (
             <Text style={s.headerSub}>{listings.length} listing{listings.length !== 1 ? 's' : ''}</Text>
           )}
@@ -485,8 +523,21 @@ export default function ListingsScreen() {
       </View>
 
       <ApprovalBanner kind="vendor" />
+      <BillingBanner />
 
-      {view === 'form' ? (
+      {view === 'form' && formKind === 'ACCESSORY' ? (
+        <AccessoryForm
+          key={editTarget?.id ?? 'new-accessory'}
+          branches={branches}
+          existing={editTarget}
+          onCancel={() => { setView('list'); setEditTarget(null); }}
+          onSaved={(saved) => {
+            setListings((prev) => (prev.some((l) => l.id === saved.id) ? prev.map((l) => (l.id === saved.id ? saved : l)) : [saved, ...prev]));
+            setView('list');
+            setEditTarget(null);
+          }}
+        />
+      ) : view === 'form' ? (
         <ListingFormView
           key={editTarget?.id ?? 'new'}
           initial={initialForm}
@@ -525,7 +576,9 @@ export default function ListingsScreen() {
                   <IconSymbol name="list.bullet" size={32} color={C.dim} />
                 </View>
                 <Text style={s.emptyTitle}>No listings yet</Text>
-                <Text style={s.emptySubtitle}>Add your first gas listing so customers can find and order from you.</Text>
+                <Text style={s.emptySubtitle}>
+                  {gasAllowed ? 'Add your first gas or accessory listing so customers can find and order from you.' : 'Add your first accessory so customers can find and order from you.'}
+                </Text>
                 <TouchableOpacity style={s.emptyBtn} onPress={openAdd} activeOpacity={0.8}>
                   <Text style={s.emptyBtnText}>Add First Listing</Text>
                 </TouchableOpacity>

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { prisma } from './prisma';
+import { openingHoursSchema } from './openingHours';
 
 export const branchSchema = z.object({
   name: z.string().trim().min(1, 'Branch name is required').max(80),
@@ -9,10 +10,12 @@ export const branchSchema = z.object({
   phone: z.string().trim().min(1, 'Branch phone is required').max(30),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
-  openingHours: z.record(z.string(), z.unknown()).optional()
+  /** See lib/openingHours.ts. Left out = unchanged; null = open all day. */
+  openingHours: openingHoursSchema.nullable().optional()
 });
 
-export const branchPatchSchema = branchSchema.partial();
+/** `acceptingOrders` is the vendor's "pause orders" switch; only editable after creation. */
+export const branchPatchSchema = branchSchema.partial().extend({ acceptingOrders: z.boolean().optional() });
 
 /**
  * The branch, only if it belongs to this vendor. Every branch-scoped route goes

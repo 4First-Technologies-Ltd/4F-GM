@@ -18,9 +18,15 @@ const data = createDataSource<ListingRow>({
   supports: { get: true, update: true }
 });
 
+const isAccessory = (l: ListingRow) => l.kind === 'ACCESSORY';
+
 function listingName(l: ListingRow): string {
+  if (isAccessory(l)) return l.title?.trim() || 'Accessory';
   return l.customName?.trim() || humaniseEnum(l.gasType);
 }
+
+/** Gas is priced per kg; an accessory has a fixed price each. */
+const priceOf = (l: ListingRow) => (isAccessory(l) ? l.price ?? null : l.pricePerKg);
 
 export const listingsModule: ResourceConfig<ListingRow> = {
   resource: 'listings',
@@ -43,7 +49,12 @@ export const listingsModule: ResourceConfig<ListingRow> = {
         </>
       )
     },
-    { key: 'gasType', header: 'Type', accessor: (l) => l.gasType, type: 'status', sortable: true, priority: 2 },
+    {
+      key: 'gasType',
+      header: 'Type',
+      accessor: (l) => (isAccessory(l) ? `ACCESSORY · ${humaniseEnum(l.accessoryCategory ?? 'OTHER')}` : l.gasType),
+      priority: 2
+    },
     {
       key: 'inStock',
       header: 'Stock',
@@ -53,8 +64,8 @@ export const listingsModule: ResourceConfig<ListingRow> = {
     },
     {
       key: 'pricePerKg',
-      header: 'Price / kg',
-      accessor: (l) => l.pricePerKg,
+      header: 'Price',
+      accessor: (l) => priceOf(l),
       type: 'currency',
       sortable: true,
       priority: 1
@@ -62,7 +73,14 @@ export const listingsModule: ResourceConfig<ListingRow> = {
     {
       key: 'sizes',
       header: 'Sizes',
-      accessor: (l) => (l.cylinderSizes.length ? l.cylinderSizes.join(', ') : l.otherSizes),
+      accessor: (l) =>
+        isAccessory(l)
+          ? l.stockQty != null
+            ? `${l.stockQty} in stock`
+            : 'Stock not counted'
+          : l.cylinderSizes.length
+            ? l.cylinderSizes.join(', ')
+            : l.otherSizes,
       priority: 3
     },
     { key: 'orders', header: 'Orders', accessor: (l) => l._count.orders, type: 'number', priority: 2 },
@@ -78,6 +96,15 @@ export const listingsModule: ResourceConfig<ListingRow> = {
   ],
 
   filters: [
+    {
+      key: 'kind',
+      label: 'Kind',
+      type: 'segmented',
+      options: [
+        { value: 'GAS', label: 'Gas' },
+        { value: 'ACCESSORY', label: 'Accessories' }
+      ]
+    },
     {
       key: 'inStock',
       label: 'Stock',
@@ -141,8 +168,11 @@ export const listingsModule: ResourceConfig<ListingRow> = {
         title: 'Listing',
         fields: [
           { key: 'name', label: 'Name', accessor: (l) => listingName(l) },
-          { key: 'gasType', label: 'Gas type', accessor: (l) => l.gasType, type: 'status' },
-          { key: 'price', label: 'Price per kg', accessor: (l) => l.pricePerKg, type: 'currency' },
+          { key: 'gasType', label: 'Type', accessor: (l) => (isAccessory(l) ? `Accessory · ${humaniseEnum(l.accessoryCategory ?? 'OTHER')}` : humaniseEnum(l.gasType)) },
+          { key: 'price', label: 'Price', accessor: (l) => priceOf(l), type: 'currency' },
+          { key: 'brand', label: 'Brand', accessor: (l) => l.brand ?? null },
+          { key: 'stockQty', label: 'Units in stock', accessor: (l) => (isAccessory(l) ? (l.stockQty ?? 'Not counted') : null) },
+          { key: 'description', label: 'Description', accessor: (l) => l.description ?? null, full: true },
           {
             key: 'stock',
             label: 'Stock',

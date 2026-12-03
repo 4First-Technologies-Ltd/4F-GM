@@ -132,7 +132,7 @@ export default function RiderSignUpScreen() {
   async function handleSubmit() {
     setApiErr('');
     if (!validateVehicle()) return;
-    if (!resuming && !consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy to continue.'); return; }
+    if (!resuming && !consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy, and confirm you are 18 or older, to continue.'); return; }
 
     const details = {
       phone: phone.trim(),

@@ -6,10 +6,12 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { ApiRequestError, UserRole } from '@/lib/api';
 import { homeRouteFor } from '@/lib/home-route';
+import { decideTab, type TabTarget } from '@/lib/sign-in-tab';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { LogoEmblem } from '@/components/site/Logo';
 import { Eye, EyeOff } from 'lucide-react';
+import { SocialSignIn } from '@/components/auth/SocialSignIn';
 
 const ROLE_LABEL: Record<UserRole, string> = {
   CONSUMER: 'Consumer',
@@ -20,7 +22,7 @@ const ROLE_LABEL: Record<UserRole, string> = {
 };
 
 export default function SignInPage() {
-  const { login, logout } = useAuth();
+  const { login, logout, switchRole } = useAuth();
   const router = useRouter();
   const [role, setRole] = useState<UserRole>('CONSUMER');
   const [email, setEmail] = useState('');
@@ -40,18 +42,23 @@ export default function SignInPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const user = await login(email, password);
-      // Logistics companies sign in from the Rider tab (they run riders), as in the app.
-      // Branch managers are vendor staff, so they sign in from the Vendor tab.
-      const tab: UserRole =
-        user.role === 'LOGISTICS_COMPANY' ? 'RIDER' : user.role === 'BRANCH_MANAGER' ? 'VENDOR' : user.role;
-      if (tab !== role) {
+      let user = await login(email, password);
+      // One account can hold several roles (lib/sign-in-tab.ts): switch into the tab's role, or add it.
+      const decision = decideTab(user, role as TabTarget);
+      if (decision.action === 'refuse') {
         await logout();
-        const actual = ROLE_LABEL[tab];
-        setError(`This account is registered as a ${actual}. Switch to the ${actual} tab to sign in.`);
+        setError(decision.message);
         return;
       }
-      router.push(homeRouteFor(user));
+      if (decision.action === 'add') {
+        router.push(`/become?role=${decision.role}`);
+        return;
+      }
+      if (decision.action === 'switch') user = await switchRole(decision.role);
+      // `?next=/cart` brings the customer back where they were. Same-site paths only, so the
+      // link cannot be used to send someone to another site after signing in.
+      const next = new URLSearchParams(window.location.search).get('next');
+      router.push(next && /^\/(?![/\\])/.test(next) ? next : homeRouteFor(user));
     } catch (err) {
       if (err instanceof ApiRequestError && err.code === 'EMAIL_NOT_VERIFIED') {
         router.push(`/verify-email?email=${encodeURIComponent(email)}`);
@@ -169,6 +176,9 @@ export default function SignInPage() {
               )}
             </Button>
           </form>
+
+          {/* Continue with Apple / Google (hidden when not configured) */}
+          <SocialSignIn tab={role === 'VENDOR' || role === 'RIDER' ? role : 'CONSUMER'} onError={setError} withDivider />
 
           {/* Sign Up Link */}
           <p className="text-center text-sm text-muted-foreground mt-6">

@@ -53,7 +53,7 @@ export default function CompanySignUpScreen() {
     if (!address.trim()) return setErr('Company address is required.');
     if (!resuming && !consent.all) {
       setConsentInvalid(true);
-      return setErr('Please read and accept the Terms and Conditions and the Privacy Policy to continue.');
+      return setErr('Please read and accept the Terms and Conditions and the Privacy Policy, and confirm you are 18 or older, to continue.');
     }
 
     const details = {

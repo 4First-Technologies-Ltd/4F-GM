@@ -29,11 +29,33 @@ function withOptionalPortrait(config) {
   });
 }
 
+/**
+ * Sign in with Google / Apple (components/social-sign-in.tsx).
+ *  - EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: the OAuth *Web* client id; the app asks Google for an
+ *    ID token issued to it, and the backend's GOOGLE_CLIENT_IDS must list it.
+ *    Android also needs an *Android* OAuth client in the same Google Cloud project with the
+ *    package name and the SHA-1 of the signing key (Play App Signing key for store builds).
+ *  - EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID: the iOS OAuth client id. Its reversed form is the URL
+ *    scheme Google redirects back to, so the plugin is only added once it is known.
+ * Without the web client id the Google button is simply not shown.
+ */
+function googleSignInPlugin() {
+  const ios = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+  if (!ios) return [];
+  const scheme = `com.googleusercontent.apps.${ios.replace(/\.apps\.googleusercontent\.com$/, '')}`;
+  return [['@react-native-google-signin/google-signin', { iosUrlScheme: scheme }]];
+}
+
 module.exports = ({ config }) =>
   withOptionalPortrait({
     ...config,
+    ios: {
+      ...config.ios,
+      usesAppleSignIn: true,
+    },
     android: {
       ...config.android,
       googleServicesFile: process.env.GOOGLE_SERVICES_JSON ?? './google-services.json',
     },
+    plugins: [...(config.plugins ?? []), 'expo-apple-authentication', ...googleSignInPlugin()],
   });

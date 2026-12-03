@@ -30,9 +30,18 @@ export async function issueOtp(userId: string, email: string, purpose: 'SIGNUP_V
       otpAttempts: 0
     }
   });
-  await sendOtpEmail(email, otp, purpose);
-  return otp;
+  const sent = await sendOtpEmail(email, otp, purpose);
+  return { otp, sent };
 }
+
+/**
+ * Emails are stored lower-cased from now on, but accounts created before that may have capitals,
+ * so lookups by email ignore case. The oldest account wins if two differ only by case.
+ */
+export const byEmail = (email: string) => ({ where: { email: { equals: email.trim(), mode: 'insensitive' as const } }, orderBy: { createdAt: 'asc' as const } });
+
+/** Lower-cased, trimmed email for every auth form. */
+export const normaliseEmail = (email: string) => email.trim().toLowerCase();
 
 export function devOtp(otp: string): { otp?: string } {
   return process.env.NODE_ENV !== 'production' ? { otp } : {};

@@ -7,7 +7,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ordersApi, type ConsumerOrder } from '@/lib/api';
-import { STATUS_META, fmtPrice, fmtDate, initialsOf, shortRef, supplierOf } from '@/app/order/_shared';
+import { statusMetaFor, fmtPrice, fmtDate, initialsOf, shortRef, supplierOf } from '@/app/order/_shared';
+import { orderLabel } from '@/lib/orderLabel';
 
 const C = {
   bg: '#EDF7ED',
@@ -94,7 +95,7 @@ export default function OrderHistoryScreen() {
           }
         >
           {orders.map((order) => {
-            const meta = STATUS_META[order.status];
+            const meta = statusMetaFor(order);
             const supplier = supplierOf(order);
             return (
               <TouchableOpacity
@@ -109,7 +110,7 @@ export default function OrderHistoryScreen() {
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.orderSupplier} numberOfLines={1}>{supplier}</Text>
-                    <Text style={s.orderMeta}>{order.cylinderSize} × {order.quantity} · {fmtDate(order.createdAt)}</Text>
+                    <Text style={s.orderMeta}>{orderLabel(order)} · {fmtDate(order.createdAt)}</Text>
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 6 }}>
                     <View style={[s.statusBadge, { backgroundColor: meta.bg }]}>

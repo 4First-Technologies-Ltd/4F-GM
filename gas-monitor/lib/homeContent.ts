@@ -83,9 +83,33 @@ export const SAVING_TIPS: { title: string; body: string }[] = [
 
 const RECENT_MS = 30 * 86_400_000;
 
-/** The cheapest suppliers with gas in stock. */
-export function dealsOf(listings: MarketplaceListing[]): MarketplaceListing[] {
-  return listings.filter((l) => l.inStock).sort((a, b) => a.pricePerKg - b.pricePerKg).slice(0, 3);
+export type ListingGasType = MarketplaceListing['gasType'];
+
+export const GAS_TYPE_NAME: Record<ListingGasType, string> = {
+  COOKING: 'Cooking gas',
+  MEDICAL: 'Medical oxygen',
+  INDUSTRIAL: 'Industrial gas',
+  BULK: 'Bulk LPG',
+  OTHER: 'Other gas',
+};
+
+export interface BestPrice {
+  gasType: ListingGasType;
+  pricePerKg: number;
+}
+
+/**
+ * The lowest in-stock price per kg for each gas type, cheapest first. Deliberately carries no
+ * supplier: the Best Prices card shows gas types, and ordering goes through the supplier list.
+ */
+export function bestPricesOf(listings: MarketplaceListing[]): BestPrice[] {
+  const best = new Map<ListingGasType, number>();
+  for (const l of listings) {
+    if (!l.inStock || !(l.pricePerKg > 0)) continue;
+    const cur = best.get(l.gasType);
+    if (cur == null || l.pricePerKg < cur) best.set(l.gasType, l.pricePerKg);
+  }
+  return [...best].map(([gasType, pricePerKg]) => ({ gasType, pricePerKg })).sort((a, b) => a.pricePerKg - b.pricePerKg);
 }
 
 /** Listings added in the last 30 days, newest first. */
@@ -98,7 +122,7 @@ export function newestOf(listings: MarketplaceListing[], now: number = Date.now(
 
 /** Changes when a card has something new to show, which is what puts its ring back. */
 export function storySignature(id: StoryId, listings: MarketplaceListing[] | null): string {
-  if (id === 'deals') return dealsOf(listings ?? []).map((l) => `${l.id}:${l.pricePerKg}`).join(',');
+  if (id === 'deals') return bestPricesOf(listings ?? []).map((b) => `${b.gasType}:${b.pricePerKg}`).join(',');
   if (id === 'new') return newestOf(listings ?? []).map((l) => l.id).join(',');
   return 'v1';
 }

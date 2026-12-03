@@ -26,6 +26,10 @@ export interface BranchRow {
   isActive: boolean;
   suspendedAt: string | null;
   suspendedReason: string | null;
+  /** Lagos-time weekly hours; a day null = closed, missing = open all day. Null = no hours. */
+  openingHours?: Partial<Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', { open: string; close: string } | null>> | null;
+  /** The vendor's or manager's "pause orders" switch. */
+  acceptingOrders?: boolean;
   /** Revoked access is omitted. Present on detail reads only. */
   staff?: BranchStaffBrief[];
 }
@@ -125,8 +129,11 @@ export interface VendorPlanChangeRow {
 
 export interface OrderRow {
   id: string;
+  /** Size label; for a cart, a summary of its lines (see items). */
   cylinderSize: string;
   quantity: number;
+  /** Cart lines (detail view only; absent on orders from before carts). */
+  items?: { id: string; kind: 'GAS' | 'ACCESSORY'; label: string; quantity: number; unitPrice: number; lineTotal: number }[];
   totalAmount: number;
   deliveryAddress: string;
   status: OrderStatus;
@@ -191,6 +198,14 @@ export interface RiderRow {
 
 export interface ListingRow {
   id: string;
+  /** GAS (per kg) or ACCESSORY (fixed price). */
+  kind?: 'GAS' | 'ACCESSORY';
+  title?: string | null;
+  accessoryCategory?: string | null;
+  brand?: string | null;
+  price?: number | null;
+  stockQty?: number | null;
+  description?: string | null;
   gasType: GasType;
   customName: string | null;
   pricePerKg: number;
@@ -231,6 +246,17 @@ export interface UserDetail {
   emailNotifEnabled: boolean;
   smsAlertsEnabled: boolean;
   unitPreference: string;
+  /** How the person signs in. Absent from API builds before Google/Apple sign-in. */
+  signInMethods?: { password: boolean; google: boolean; apple: boolean };
+  /** NDPA consents. A marketing yes with no consent time is a legacy opt-in we cannot prove. */
+  marketingOptIn?: boolean;
+  marketingConsentAt?: string | null;
+  marketingConsentSource?: string | null;
+  ageConfirmedAt?: string | null;
+  analyticsOptIn?: boolean;
+  phoneVerifiedAt?: string | null;
+  freeDeliveryCredits?: number;
+  referralCode?: string | null;
   createdAt: string;
   updatedAt: string;
   totalSpend: number;
@@ -385,6 +411,15 @@ export interface PlatformSettings {
   dispatchRadiusKm: number;
   dispatchVendorStallMin: number;
   dispatchDeliveryStallMin: number;
+  /** Vendor escalation: minutes after payment; 0 = that step is off. */
+  vendorReminderAfterMin: number;
+  vendorUrgentAfterMin: number;
+  vendorAutoCancelAfterMin: number;
+  /** Subscription billing: free trial on a first plan (0 = none) and grace after a failed renewal, in days. */
+  subscriptionTrialDays: number;
+  subscriptionGraceDays: number;
+  /** Platform's cut of a service call-out fee, percent. */
+  serviceCalloutCommissionPercent: number;
   updatedAt: string;
 }
 
@@ -478,7 +513,8 @@ export interface VendorBalanceRow {
 
 export interface EarningRow {
   id: string;
-  orderId: string;
+  /** Null for a service call-out fee (backend lib/services.ts). */
+  orderId: string | null;
   grossAmount: number;
   commissionPercent: number;
   commissionAmount: number;

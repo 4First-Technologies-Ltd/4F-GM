@@ -1,10 +1,12 @@
-import type { BranchInput } from '@/lib/api';
+import type { BranchInput, BusinessType } from '@/lib/api';
 
 interface PendingVendorProfile {
   businessName: string;
   businessAddress: string;
   phone: string;
   rcNumber: string;
+  /** What the business sells; decides commission vs subscription on the server. */
+  businessTypes?: BusinessType[];
   lat?: number;
   lng?: number;
   branches?: BranchInput[];

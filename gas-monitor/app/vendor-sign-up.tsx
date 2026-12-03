@@ -7,7 +7,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { authApi, BranchInput } from '@/lib/api';
+import { authApi, BranchInput, type BusinessType } from '@/lib/api';
+import { BusinessTypePicker, SubscriptionPricingNote } from '@/components/business-type-picker';
 import { setPendingVendorProfile } from '@/lib/pendingVendorProfile';
 import { isValidRcNumber, RC_NUMBER_HINT } from '@/lib/rcNumber';
 import { NetworkStatusDot } from '@/components/network-status-dot';
@@ -136,6 +137,8 @@ export default function VendorSignUpScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPwd, setShowPwd] = useState(false);
+  const [businessTypes, setBusinessTypes] = useState<BusinessType[]>(['GAS']);
+  const billedBySubscription = !businessTypes.includes('GAS');
 
   // Step 2
   const [phone, setPhone] = useState('');
@@ -164,6 +167,7 @@ export default function VendorSignUpScreen() {
     const errs: Record<string, string> = {};
     if (!name.trim()) errs.name = 'Your full name is required';
     if (!businessName.trim()) errs.businessName = 'Business name is required';
+    if (businessTypes.length === 0) errs.businessTypes = 'Choose what your business sells';
     if (!email.trim()) errs.email = 'Email is required';
     else if (!/\S+@\S+\.\S+/.test(email)) errs.email = 'Enter a valid email address';
     if (!password) errs.password = 'Password is required';
@@ -224,7 +228,7 @@ export default function VendorSignUpScreen() {
 
   async function handleSubmit() {
     if (!isValidRcNumber(rcNumber)) { setErrors({ rcNumber: 'Enter a valid RC number, e.g. RC1234567' }); return; }
-    if (!consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy to continue.'); return; }
+    if (!consent.all) { setConsentInvalid(true); setApiErr('Please read and accept the Terms and Conditions and the Privacy Policy, and confirm you are 18 or older, to continue.'); return; }
     setLoading(true);
     setApiErr('');
     try {
@@ -233,6 +237,7 @@ export default function VendorSignUpScreen() {
         businessAddress: businessAddress.trim(),
         phone: phone.trim(),
         rcNumber: rcNumber.trim(),
+        businessTypes,
         lat: coords?.lat,
         lng: coords?.lng,
         branches,
@@ -286,6 +291,9 @@ export default function VendorSignUpScreen() {
               </View>
 
               <SignUpTabs category="VENDOR" />
+
+              <BusinessTypePicker value={businessTypes} error={errors.businessTypes}
+                onChange={(t) => { setBusinessTypes(t); clearErr('businessTypes'); }} />
 
               <Field label="Your full name" value={name}
                 onChangeText={(t) => { setName(t); clearErr('name'); }}
@@ -434,6 +442,7 @@ export default function VendorSignUpScreen() {
                 onChangeText={(t) => { setRcNumber(t); clearErr('rcNumber'); }}
                 placeholder="RC1234567" error={errors.rcNumber} />
 
+              {billedBySubscription ? <SubscriptionPricingNote /> : (
               <View style={s.commissionBox}>
                 <Text style={s.commissionLabel}>Platform commission</Text>
                 <Text style={s.commissionRate}>{PLATFORM_COMMISSION_PERCENT}%</Text>
@@ -442,6 +451,7 @@ export default function VendorSignUpScreen() {
                   orders completed through the marketplace.
                 </Text>
               </View>
+              )}
 
               <LegalConsent invalid={consentInvalid} />
 

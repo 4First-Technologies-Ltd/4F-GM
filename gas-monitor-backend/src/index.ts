@@ -7,9 +7,17 @@ installServerLogCapture();
 
 import { createApp } from './app';
 import { resumeCampaigns } from './lib/marketing';
+import { startRetentionScheduler } from './lib/retention';
+import { startVendorEscalation } from './lib/vendorEscalation';
+import { startOrderAlerts } from './lib/orderAlerts';
+import { startTicketSlaAlerts } from './lib/ticketSla';
 import { startOpsBriefingScheduler } from './lib/opsBriefing';
 import { startOrderReconciler } from './lib/orderPayment';
 import { startDispatchWatcher } from './lib/dispatchWatcher';
+import { startSubscriptionBilling } from './lib/subscriptions';
+import { startListingAlerts } from './lib/listingAlerts';
+import { startServicePayments } from './lib/services';
+import { startAutomations } from './lib/automations';
 
 process.on('uncaughtException', (err) => {
   console.error('uncaught exception', err);
@@ -34,5 +42,13 @@ app.listen(PORT, () => {
   startOpsBriefingScheduler();
   startOrderReconciler();
   startDispatchWatcher();
+  startRetentionScheduler();
+  startVendorEscalation();
+  startOrderAlerts();
+  startTicketSlaAlerts();
+  startSubscriptionBilling();
+  startListingAlerts();
+  startServicePayments();
+  startAutomations();
   resumeCampaigns().catch((err) => console.error('[marketing] resume failed', err));
 });

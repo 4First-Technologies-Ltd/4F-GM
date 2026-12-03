@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as ImagePicker from 'expo-image-picker';
 import { authApi, ordersApi, savedApi, type ApiUser } from '@/lib/api';
+import { VerifyPhone } from '@/components/verify-phone';
 import { getSavedUser } from '@/lib/storage';
 import { useAddresses } from '@/hooks/use-addresses';
 import { UseMyLocationButton } from '@/components/use-my-location';
@@ -319,6 +320,7 @@ export default function ProfileScreen() {
               placeholderTextColor={C.muted + '99'}
             />
             <Text style={s.hint}>Riders use this number to reach you when they arrive.</Text>
+            <VerifyPhone user={user} phone={phone} onVerified={(u) => { setUser(u); setPhone(u.phone ?? ''); }} />
 
             <Text style={s.label}>Email</Text>
             <View style={[s.input, s.inputReadonly]}>

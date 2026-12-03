@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform, ActivityIndicator } from 'react-native';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import type { RiderOrder } from '@/lib/api';
+import { orderLabel } from '@/lib/orderLabel';
 import {
   RIDER_STATUS_META, fmtNaira, nextRiderAction, orderRef, supplierLabel, callNumber, openInMaps, pickupAddress,
 } from '@/lib/riderOrders';
@@ -63,7 +64,7 @@ export function RiderOrderCard({
 
       <View style={s.metaRow}>
         <Text style={s.metaText}>
-          {order.quantity} × {order.cylinderSize}
+          {orderLabel(order)}
         </Text>
         <Text style={s.metaText}>{fmtNaira(order.totalAmount)} · {date}</Text>
       </View>

@@ -42,6 +42,14 @@ export default function OrderLayout() {
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="storefront.fill" color={color} />,
         }}
       />
+      {/* Service providers (installation, repairs) have their own tab, apart from products. */}
+      <Tabs.Screen
+        name="services"
+        options={{
+          title: 'Services',
+          tabBarIcon: ({ color }) => <IconSymbol size={24} name="wrench.and.screwdriver.fill" color={color} />,
+        }}
+      />
       <Tabs.Screen
         name="saved"
         options={{

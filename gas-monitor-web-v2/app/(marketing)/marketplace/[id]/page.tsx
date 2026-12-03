@@ -16,9 +16,13 @@ import {
   monitorDealers,
 } from "@/lib/catalog";
 import { findListing, kgOf, priceFor } from "@/lib/marketplace";
+import { ACCESSORY_CATEGORY_LABEL } from "@/lib/catalog";
 import { LocationMap } from "@/components/marketplace/LocationMap";
 import { SellerMark } from "@/components/marketplace/SellerMark";
 import { SaveListing } from "@/components/marketplace/SaveListing";
+import { AddToCart } from "@/components/marketplace/AddToCart";
+import { ListingAlerts, ProductReviews, RecordView, RelatedListings, ShareListing } from "@/components/marketplace/ProductExtras";
+import { VendorReviews } from "@/components/marketplace/VendorReviews";
 import { formatNaira } from "@/lib/format";
 
 // Vendor listings come and go as vendors add, edit or lose approval, so the
@@ -47,6 +51,8 @@ export default async function ListingPage({
   const listing = await findListing(id, FETCH_INIT);
   if (!listing) notFound();
   const perKg = listing.pricePerKg != null;
+  const accessory = listing.kind === "ACCESSORY";
+  const lowStock = accessory && listing.stockQty != null && listing.stockQty > 0 && listing.stockQty <= 5;
 
   return (
     <main className="mx-auto max-w-5xl px-6 pb-24 pt-32">
@@ -61,7 +67,7 @@ export default async function ListingPage({
         <div>
           <div className="flex items-start gap-3">
             <AnimatedBadge status={listing.isOpen ? "success" : "info"} size="sm">
-              {perKg ? listing.hours : listing.isOpen ? "Open now" : listing.hours}
+              {perKg || accessory ? listing.hours : listing.isOpen ? "Open now" : listing.hours}
             </AnimatedBadge>
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               {listing.reviews > 0 ? (
@@ -75,7 +81,20 @@ export default async function ListingPage({
             </span>
           </div>
 
-          <h1 className="mt-4 text-4xl font-semibold">{listing.title}</h1>
+          <RecordView listing={listing} />
+          <div className="mt-4 flex items-start justify-between gap-4">
+            <h1 className="text-4xl font-semibold">{listing.title}</h1>
+            <div className="pt-2">
+              <ShareListing listing={listing} />
+            </div>
+          </div>
+          {listing.kind === "ACCESSORY" && listing.productRating && listing.productRating.count > 0 && (
+            <p className="mt-2 flex items-center gap-1 text-sm text-muted-foreground">
+              <Star size={14} className="fill-current text-amber-500" />
+              <strong className="text-foreground">{listing.productRating.average.toFixed(1)}</strong> · {listing.productRating.count} product review
+              {listing.productRating.count === 1 ? "" : "s"}
+            </p>
+          )}
 
           {listing.image && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -84,6 +103,18 @@ export default async function ListingPage({
               alt={`${listing.title} from ${listing.vendor}`}
               className="mt-4 aspect-[4/3] w-full max-w-xl rounded-2xl object-cover"
             />
+          )}
+          {accessory && listing.gallery && listing.gallery.length > 1 && (
+            <ul className="mt-3 grid max-w-xl grid-cols-4 gap-2 sm:grid-cols-6" aria-label="More photos">
+              {listing.gallery.slice(1).map((g) => (
+                <li key={g.src}>
+                  <a href={g.src} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-lg border border-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={g.src} alt={g.alt} className="aspect-square w-full object-cover" loading="lazy" />
+                  </a>
+                </li>
+              ))}
+            </ul>
           )}
 
           <div className="mt-4 flex items-center gap-2">
@@ -110,13 +141,38 @@ export default async function ListingPage({
           <dl className="mt-8 grid grid-cols-2 gap-4 text-sm">
             <div className="rounded-xl border border-border/70 bg-card/60 p-4">
               <dt className="text-muted-foreground">Category</dt>
-              <dd className="mt-1 text-lg font-medium">{CATEGORY_LABEL[listing.category]}</dd>
+              <dd className="mt-1 text-lg font-medium">
+                {accessory && listing.accessoryCategory ? ACCESSORY_CATEGORY_LABEL[listing.accessoryCategory] : CATEGORY_LABEL[listing.category]}
+              </dd>
             </div>
-            <div className="rounded-xl border border-border/70 bg-card/60 p-4">
-              <dt className="text-muted-foreground">Available sizes</dt>
-              <dd className="mt-1 text-lg font-medium">{listing.sizes.join(", ")}</dd>
-            </div>
+            {accessory ? (
+              <div className="rounded-xl border border-border/70 bg-card/60 p-4">
+                <dt className="text-muted-foreground">Brand</dt>
+                <dd className="mt-1 text-lg font-medium">{listing.brand ?? "Not stated"}</dd>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-border/70 bg-card/60 p-4">
+                <dt className="text-muted-foreground">Available sizes</dt>
+                <dd className="mt-1 text-lg font-medium">{listing.sizes.join(", ")}</dd>
+              </div>
+            )}
           </dl>
+
+          {accessory && listing.specs && listing.specs.length > 0 && (
+            <section className="mt-8">
+              <h2 className="text-lg font-semibold">Details</h2>
+              <dl className="mt-3 divide-y divide-border/70 rounded-xl border border-border/70 bg-card/60 text-sm">
+                {listing.specs.map((sp) => (
+                  <div key={sp.label} className="grid grid-cols-[minmax(120px,1fr)_2fr] gap-4 px-4 py-2.5">
+                    <dt className="text-muted-foreground">{sp.label}</dt>
+                    <dd className="font-medium">{sp.value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
+
+          <ProductReviews listing={listing} />
 
           {/* Where to find a dealer or vendor in person. */}
           {sellerRoleOf(listing) !== "manufacturer" &&
@@ -195,12 +251,17 @@ export default async function ListingPage({
                   <span className="ml-1 font-sans text-sm font-normal text-muted-foreground">
                     / kg
                   </span>
-                ) : listing.minOrderQty ? (
+                ) : listing.minOrderQty || accessory ? (
                   <span className="ml-1 font-sans text-sm font-normal text-muted-foreground">
-                    / unit
+                    {accessory ? "each" : "/ unit"}
                   </span>
                 ) : null}
               </p>
+              {lowStock && (
+                <p className="mt-2 w-fit rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">
+                  Only {listing.stockQty} left
+                </p>
+              )}
 
               {listing.minOrderQty ? (
                 <div className="mt-4 rounded-xl border border-accent/40 bg-accent/[0.08] p-4">
@@ -244,7 +305,7 @@ export default async function ListingPage({
               )}
 
               <div className="mt-6 flex flex-col gap-3">
-                {listing.isOpen || !perKg ? (
+                {listing.isOpen || (!perKg && !accessory) ? (
                   <ButtonLink
                     href={`/checkout?item=${listing.id}${
                       listing.minOrderQty ? `&qty=${listing.minOrderQty}` : ""
@@ -255,9 +316,27 @@ export default async function ListingPage({
                   </ButtonLink>
                 ) : (
                   <p className="rounded-full bg-muted px-4 py-3 text-center text-sm font-medium text-muted-foreground">
-                    Out of stock
+                    {listing.hours}
                   </p>
                 )}
+                {(perKg || accessory) && listing.weekHours && (
+                  <details className="rounded-xl border border-border px-4 py-3 text-sm">
+                    <summary className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                      <Clock size={14} className="text-primary" aria-hidden /> Opening hours
+                    </summary>
+                    <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-muted-foreground">
+                      {listing.weekHours.map((d) => (
+                        <div key={d.day} className="contents">
+                          <dt className="font-medium text-foreground">{d.day}</dt>
+                          <dd>{d.hours}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                )}
+                <ListingAlerts listing={listing} />
+                {/* Vendor listings (gas by size, accessories) can go in the cart with others from the same supplier. */}
+                {listing.kind && listing.isOpen && <AddToCart listing={listing} />}
                 {/* Only vendor listings live in the database; platform ones (like the 4FG Monitor) cannot be saved. */}
                 {!getListing(listing.id) && <SaveListing listingId={listing.id} />}
               </div>
@@ -362,6 +441,9 @@ export default async function ListingPage({
           )}
         </aside>
       </div>
+
+      <RelatedListings listing={listing} />
+      {listing.vendorId && <VendorReviews vendorId={listing.vendorId} />}
     </main>
   );
 }

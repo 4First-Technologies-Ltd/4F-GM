@@ -1,7 +1,7 @@
 import React, { useState, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
-  TextInput, Platform, Alert, ActivityIndicator,
+  TextInput, Platform, Alert, ActivityIndicator, Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -9,6 +9,7 @@ import { useFocusEffect } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { vendorApi, Branch, BranchInput, StaffMember } from '@/lib/api';
 import { useDrawer } from './_layout';
+import { OpeningHoursEditor, hoursError, hoursSummary } from '@/components/opening-hours-editor';
 
 const C = {
   bg: '#EDF7ED',
@@ -181,6 +182,7 @@ export default function BranchesScreen() {
   function openEdit(b: Branch) {
     setForm({
       name: b.name, address: b.address, city: b.city ?? '', state: b.state ?? '', phone: b.phone,
+      openingHours: b.openingHours ?? null,
     });
     setFormErr('');
     setEditing(b.id);
@@ -191,12 +193,16 @@ export default function BranchesScreen() {
       setFormErr('Branch name, address and phone are required.');
       return;
     }
+    const badHours = hoursError(form.openingHours);
+    if (badHours) { setFormErr(badHours); return; }
     const payload: BranchInput = {
       name: form.name.trim(),
       address: form.address.trim(),
       phone: form.phone.trim(),
       ...(form.city?.trim() ? { city: form.city.trim() } : {}),
       ...(form.state?.trim() ? { state: form.state.trim() } : {}),
+      // A new branch with no hours leaves them out; an edit sends null to clear them.
+      ...(form.openingHours ? { openingHours: form.openingHours } : editing === 'new' ? {} : { openingHours: null }),
     };
     setSaving(true);
     setFormErr('');
@@ -216,6 +222,18 @@ export default function BranchesScreen() {
     setBusyId(id);
     try {
       await vendorApi.branchAction(id, action);
+      await load();
+    } catch (err) {
+      Alert.alert('Could not update branch', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function setAccepting(b: Branch, accepting: boolean) {
+    setBusyId(b.id);
+    try {
+      await vendorApi.updateBranch(b.id, { acceptingOrders: accepting });
       await load();
     } catch (err) {
       Alert.alert('Could not update branch', err instanceof Error ? err.message : 'Please try again.');
@@ -289,6 +307,10 @@ export default function BranchesScreen() {
               {field('city', 'City', 'e.g. Lagos')}
               {field('state', 'State', 'e.g. Lagos')}
               {field('phone', 'Branch phone', '080XXXXXXXX', { keyboardType: 'phone-pad' })}
+              <OpeningHoursEditor
+                value={form.openingHours ?? null}
+                onChange={(v) => setForm((f) => ({ ...f, openingHours: v }))}
+              />
               {!!formErr && <View style={s.errBox}><Text style={s.errText}>{formErr}</Text></View>}
               <View style={s.row}>
                 <TouchableOpacity style={[s.btn, s.btnGhost]} onPress={() => setEditing(null)} disabled={saving}>
@@ -324,6 +346,20 @@ export default function BranchesScreen() {
                 <Text style={s.branchLine}>{[b.city, b.state].filter(Boolean).join(', ')}</Text>
               )}
               <Text style={s.branchLine}>{b.phone}</Text>
+              <Text style={s.branchLine}>{hoursSummary(b.openingHours)}</Text>
+              {b.isActive && !b.suspendedAt && (
+                <View style={[s.row, { marginTop: 4 }]}>
+                  <Text style={[s.branchLine, { flex: 1 }, b.acceptingOrders === false && { color: C.amber, fontWeight: '700' }]}>
+                    {b.acceptingOrders === false ? 'Orders paused: customers cannot order here' : 'Taking orders'}
+                  </Text>
+                  <Switch
+                    value={b.acceptingOrders !== false}
+                    onValueChange={(v) => setAccepting(b, v)}
+                    disabled={busyId === b.id}
+                    trackColor={{ true: C.accent }}
+                  />
+                </View>
+              )}
               {!!b.suspendedAt && (
                 <Text style={[s.branchLine, { color: C.red }]}>
                   Suspended by 4FG{b.suspendedReason ? `: ${b.suspendedReason}` : ''}. Contact support to have it restored.

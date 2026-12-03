@@ -3,13 +3,13 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import type { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { issueOtp, issueTokenPair, devOtp } from '../lib/auth';
+import { byEmail, issueOtp, issueTokenPair, devOtp } from '../lib/auth';
 import { hashOtp, OTP_MAX_ATTEMPTS } from '../lib/otp';
 import { REFRESH_REUSE_GRACE_MS, verifyRefreshToken } from '../lib/jwt';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
 import { LEGAL_VERSION } from '../lib/legal';
-import { documentUploadLimiter, loginLimiter, otpSendLimiter, otpVerifyLimiter, registerLimiter, sha256 } from '../lib/security';
+import { documentUploadLimiter, exportLimiter, phoneCodeLimiter, loginLimiter, otpSendLimiter, otpVerifyLimiter, registerLimiter, sha256 } from '../lib/security';
 import {
   ALLOWED_IMAGE_TYPES,
   deleteImage,
@@ -24,19 +24,38 @@ import { validatePassword } from '../lib/password';
 import { DeletionBlocked, eraseAccount } from '../lib/accountDeletion';
 import { claimFleetInvite, effectiveRiderStatus, RIDER_STATUS_SELECT } from '../lib/fleet';
 import { ALL_ROLES, canActAs, getRoleStatuses, roleFields } from '../lib/roles';
+import { hasProof, proofHint, reauthFields } from '../lib/reauth';
+import { signInWithIdentity, SocialSignInError } from '../lib/socialSignIn';
+import { marketingChange, signupConsent } from '../lib/consent';
+import { exportUserData } from '../lib/dataExport';
+import { recordReferral, referralCodeFor } from '../lib/referrals';
+import { PhoneError, sendPhoneCode, verifyPhoneCode } from '../lib/phoneVerification';
+import {
+  appleRefreshTokenFromCode,
+  providerEnabled,
+  SocialAuthError,
+  verifyIdentityToken,
+  type SocialProvider
+} from '../lib/socialAuth';
 
 const router = Router();
 
 const registerSchema = z.object({
   name: z.string().min(1, 'Name is required').max(100),
-  email: z.string().email('Invalid email address'),
+  email: z.string().trim().toLowerCase().email('Invalid email address'),
   password: z.string().superRefine(validatePassword),
   // BRANCH_MANAGER is deliberately absent: managers only join through a vendor's invite email.
   role: z.enum(['CONSUMER', 'VENDOR', 'RIDER', 'LOGISTICS_COMPANY']).optional().default('CONSUMER'),
   acceptedTerms: z.literal(true, { error: 'You must accept the Terms and Privacy Policy' }),
   legalVersion: z.string().refine((v) => v === LEGAL_VERSION, {
     message: 'The Terms have been updated. Please reload and review them again.'
-  })
+  }),
+  /** "I am 18 or older" (NDPA). Optional only so older builds can still sign up. */
+  confirmedAdult: z.boolean().optional(),
+  /** The unticked "send me offers and news" box. */
+  marketingOptIn: z.boolean().optional(),
+  /** A friend's referral code (lib/referrals.ts). Unknown codes are ignored. */
+  referralCode: z.string().trim().max(20).optional()
 });
 
 router.post(
@@ -49,17 +68,25 @@ router.post(
     }
 
     const { name, email, password, role } = result.data;
+    const consent = signupConsent(result.data, 'register');
 
-    const existing = await prisma.user.findUnique({ where: { email } });
+    const existing = await prisma.user.findFirst(byEmail(email));
     if (existing && existing.emailVerified) {
-      return res.status(409).json({ error: 'An account with that email already exists' });
+      // One account can hold several roles: adding one is done signed in, not by signing up again.
+      const label = role === 'VENDOR' ? 'a vendor' : role === 'RIDER' ? 'a rider' : role === 'LOGISTICS_COMPANY' ? 'a logistics company' : null;
+      return res.status(409).json({
+        error: label
+          ? `You already have a 4FG account with this email. Sign in with it, then add ${label} to it. You do not need a new account.`
+          : 'You already have a 4FG account with this email. Sign in instead.',
+        code: 'EMAIL_IN_USE'
+      });
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = existing
-      ? await prisma.user.update({ where: { id: existing.id }, data: { name, password: hashedPassword, role } })
-      : await prisma.user.create({ data: { name, email, password: hashedPassword, role } });
+      ? await prisma.user.update({ where: { id: existing.id }, data: { name, password: hashedPassword, passwordSet: true, role, ...consent } })
+      : await prisma.user.create({ data: { name, email, password: hashedPassword, passwordSet: true, role, ...consent } });
 
     await prisma.legalAcceptance.createMany({
       data: (['TERMS', 'PRIVACY'] as const).map((document) => ({
@@ -72,18 +99,23 @@ router.post(
       skipDuplicates: true
     });
 
-    const otp = await issueOtp(user.id, user.email, 'SIGNUP_VERIFICATION');
+    if (result.data.referralCode) await recordReferral(user.id, result.data.referralCode).catch(() => false);
+
+    const { otp, sent } = await issueOtp(user.id, user.email, 'SIGNUP_VERIFICATION');
 
     return res.status(201).json({
-      message: 'Account created. Enter the code we emailed you to verify your address.',
+      message: sent
+        ? 'Account created. Enter the code we emailed you to verify your address.'
+        : 'Account created, but we could not send the code just now. Tap Resend in a minute.',
       email: user.email,
+      emailSent: sent,
       ...devOtp(otp)
     });
   })
 );
 
 const verifyOtpSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   otp: z.string().length(6, 'Enter the 6-digit code')
 });
 
@@ -97,8 +129,8 @@ router.post(
     }
 
     const { email, otp } = result.data;
-    const user = await prisma.user.findUnique({
-      where: { email },
+    const user = await prisma.user.findFirst({
+      ...byEmail(email),
       include: {
         vendorProfile: { select: { status: true, rcNumber: true } },
         riderProfile: { select: RIDER_STATUS_SELECT },
@@ -145,7 +177,7 @@ router.post(
 );
 
 const resendOtpSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   purpose: z.enum(['SIGNUP_VERIFICATION', 'PASSWORD_RESET'])
 });
 
@@ -159,7 +191,7 @@ router.post(
     }
 
     const { email, purpose } = result.data;
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst(byEmail(email));
 
     const generic = { message: 'If an account matches, a new code has been sent.' };
 
@@ -170,7 +202,9 @@ router.post(
       return res.json(generic);
     }
 
-    const otp = await issueOtp(user.id, user.email, purpose);
+    const { otp, sent } = await issueOtp(user.id, user.email, purpose);
+    // Only reached for a real account, so saying the email failed reveals nothing new.
+    if (!sent) return res.status(503).json({ error: 'We could not send the code just now. Please try again in a minute.', code: 'EMAIL_NOT_SENT' });
     return res.json({ ...generic, ...devOtp(otp) });
   })
 );
@@ -249,7 +283,7 @@ router.post(
     }
 
     const { email } = result.data;
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst(byEmail(email));
 
     const generic = { message: 'If an account exists for that email, a code has been sent.' };
 
@@ -257,13 +291,14 @@ router.post(
       return res.json(generic);
     }
 
-    const otp = await issueOtp(user.id, user.email, 'PASSWORD_RESET');
+    const { otp, sent } = await issueOtp(user.id, user.email, 'PASSWORD_RESET');
+    if (!sent) console.error('[auth] password reset code could not be emailed', { userId: user.id });
     return res.json({ ...generic, ...devOtp(otp) });
   })
 );
 
 const resetPasswordSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   otp: z.string().length(6, 'Enter the 6-digit code'),
   password: z.string().superRefine(validatePassword)
 });
@@ -278,7 +313,7 @@ router.post(
     }
 
     const { email, otp, password } = result.data;
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findFirst(byEmail(email));
 
     if (!user || user.otpPurpose !== 'PASSWORD_RESET' || !user.otpExpiresAt) {
       return res.status(400).json({ error: 'No pending reset for this email', code: 'OTP_NOT_FOUND' });
@@ -299,6 +334,8 @@ router.post(
       where: { id: user.id },
       data: {
         password: hashedPassword,
+        // A Google/Apple-only account gets its first password this way.
+        passwordSet: true,
         otpCodeHash: null,
         otpPurpose: null,
         otpExpiresAt: null,
@@ -314,7 +351,7 @@ router.post(
 );
 
 const loginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().toLowerCase().email(),
   password: z.string().min(1)
 });
 
@@ -329,8 +366,8 @@ router.post(
 
     const { email, password } = result.data;
 
-    const user = await prisma.user.findUnique({
-      where: { email },
+    const user = await prisma.user.findFirst({
+      ...byEmail(email),
       include: {
         vendorProfile: { select: { status: true, rcNumber: true } },
         riderProfile: { select: RIDER_STATUS_SELECT },
@@ -347,7 +384,16 @@ router.post(
     }
 
     if (!user.emailVerified) {
-      return res.status(403).json({ error: 'Please verify your email before signing in.', code: 'EMAIL_NOT_VERIFIED' });
+      // The client opens the code screen next, so make sure a live code is on its way (the old one
+      // has usually expired). At most one new code a minute; the password was right, so this is the owner.
+      const fresh = user.otpPurpose === 'SIGNUP_VERIFICATION' && user.otpExpiresAt && user.otpExpiresAt.getTime() - Date.now() > 9 * 60_000;
+      let sent = true;
+      if (!fresh) sent = (await issueOtp(user.id, user.email, 'SIGNUP_VERIFICATION')).sent;
+      return res.status(403).json({
+        error: sent ? 'Please verify your email. We have sent you a new code.' : 'Please verify your email. Tap Resend to get a code.',
+        code: 'EMAIL_NOT_VERIFIED',
+        email: user.email
+      });
     }
 
     if (user.isSuspended) {
@@ -378,6 +424,98 @@ router.post(
   })
 );
 
+// ── Sign in with Google / Apple (lib/socialAuth.ts, lib/socialSignIn.ts) ──────
+
+/** Which buttons the apps should show: a provider the server cannot verify is hidden. */
+router.get('/social/config', (_req, res) => {
+  res.json({ google: providerEnabled('google'), apple: providerEnabled('apple') });
+});
+
+const socialTerms = {
+  acceptedTerms: z.boolean().optional(),
+  legalVersion: z.string().max(40).optional(),
+  // Only used when the sign-in creates a new account.
+  confirmedAdult: z.boolean().optional(),
+  marketingOptIn: z.boolean().optional(),
+  referralCode: z.string().trim().max(20).optional()
+};
+const googleSchema = z.object({ idToken: z.string().min(1).max(8192), ...socialTerms });
+const appleSchema = z.object({
+  identityToken: z.string().min(1).max(8192),
+  authorizationCode: z.string().min(1).max(1024).optional(),
+  fullName: z.string().max(100).optional(),
+  ...socialTerms
+});
+
+async function socialSignIn(provider: SocialProvider, token: string, body: z.infer<typeof appleSchema> | z.infer<typeof googleSchema>, req: import('express').Request, res: import('express').Response) {
+  if (!providerEnabled(provider)) {
+    return res.status(503).json({ error: `${provider === 'google' ? 'Google' : 'Apple'} sign-in is not available right now.`, code: 'PROVIDER_DISABLED' });
+  }
+  let identity;
+  try {
+    identity = await verifyIdentityToken(provider, token);
+  } catch (err) {
+    if (err instanceof SocialAuthError) {
+      return res.status(401).json({ error: 'Sign-in could not be verified. Please try again.', code: 'INVALID_TOKEN' });
+    }
+    throw err;
+  }
+
+  let result;
+  try {
+    result = await signInWithIdentity(identity, {
+      acceptedTerms: body.acceptedTerms,
+      legalVersion: body.legalVersion,
+      fullName: 'fullName' in body ? body.fullName : undefined,
+      consent: { confirmedAdult: body.confirmedAdult, marketingOptIn: body.marketingOptIn },
+      ipAddress: req.ip ?? null,
+      userAgent: req.get('user-agent') ?? null
+    });
+  } catch (err) {
+    if (err instanceof SocialSignInError) {
+      return res.status(err.status).json({ error: err.message, code: err.code, ...(err.code === 'TERMS_REQUIRED' || err.code === 'TERMS_OUTDATED' ? { legalVersion: LEGAL_VERSION } : {}) });
+    }
+    throw err;
+  }
+
+  // Keep an Apple refresh token so the grant can be revoked on deletion. Never blocks sign-in.
+  if (provider === 'apple' && 'authorizationCode' in body && body.authorizationCode) {
+    try {
+      const stored = await appleRefreshTokenFromCode(body.authorizationCode, identity.audience);
+      if (stored) await prisma.user.update({ where: { id: result.user.id }, data: { appleRefreshToken: stored } });
+    } catch (err) {
+      console.warn('[auth] could not store the Apple refresh token', (err as Error).message);
+    }
+  }
+
+  if (result.isNewAccount && body.referralCode) await recordReferral(result.user.id, body.referralCode).catch(() => false);
+
+  const user = await prisma.user.findUnique({ where: { id: result.user.id }, select: SELECT });
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  const tokens = await issueTokenPair(user.id, user.email);
+  return res.json({ user: await serialize(user), isNewAccount: result.isNewAccount, ...tokens });
+}
+
+router.post(
+  '/google',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = googleSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Google sign-in failed. Please try again.' });
+    return socialSignIn('google', parsed.data.idToken, parsed.data, req, res);
+  })
+);
+
+router.post(
+  '/apple',
+  loginLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = appleSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Apple sign-in failed. Please try again.' });
+    return socialSignIn('apple', parsed.data.identityToken, parsed.data, req, res);
+  })
+);
+
 const SELECT = {
   id: true,
   name: true,
@@ -390,9 +528,18 @@ const SELECT = {
   emailNotifEnabled: true,
   smsAlertsEnabled: true,
   unitPreference: true,
+  marketingOptIn: true,
+  marketingConsentAt: true,
+  analyticsOptIn: true,
+  ageConfirmedAt: true,
+  freeDeliveryCredits: true,
+  phoneVerifiedAt: true,
+  passwordSet: true,
+  googleId: true,
+  appleId: true,
   createdAt: true,
   updatedAt: true,
-  vendorProfile: { select: { status: true, rcNumber: true } },
+  vendorProfile: { select: { status: true, rcNumber: true, businessTypes: true, billingModel: true, subscription: { select: { status: true, accessUntil: true } } } },
   riderProfile: { select: RIDER_STATUS_SELECT },
   logisticsCompany: { select: { status: true } }
 } as const;
@@ -402,20 +549,43 @@ async function serialize<
     id: string;
     role: Role;
     lastActiveRole: Role | null;
-    vendorProfile: { status: string; rcNumber: string | null } | null;
+    vendorProfile: {
+      status: string;
+      rcNumber: string | null;
+      businessTypes?: string[];
+      billingModel?: string;
+      subscription?: { status: string; accessUntil: Date } | null;
+    } | null;
     riderProfile: Parameters<typeof effectiveRiderStatus>[0] | null;
     logisticsCompany: { status: string } | null;
   }
 >(user: T) {
-  const { vendorProfile, riderProfile, logisticsCompany, lastActiveRole: _last, ...userData } = user;
+  const { vendorProfile, riderProfile, logisticsCompany, lastActiveRole: _last, ...rest } = user;
+  // Provider ids never leave the server; clients only learn which sign-in methods exist.
+  const { googleId, appleId, passwordSet, ...userData } = rest as typeof rest & {
+    googleId?: string | null;
+    appleId?: string | null;
+    passwordSet?: boolean;
+  };
   const stored = (userData as { avatarUrl?: string | null }).avatarUrl;
   return {
     ...userData,
+    ...(passwordSet !== undefined
+      ? { signInMethods: { password: passwordSet, google: !!googleId, apple: !!appleId } }
+      : {}),
     // The database holds the image key; clients get a URL they can load.
     ...(stored !== undefined ? { avatarUrl: publicImageUrl(stored) } : {}),
     ...(await roleFields(user)),
     vendorStatus: vendorProfile?.status ?? undefined,
     vendorRcNumberMissing: vendorProfile ? !vendorProfile.rcNumber : undefined,
+    // What the business sells and how it pays (lib/billing.ts). billingOk false = a subscription
+    // business whose listings are hidden until it starts a trial or pays (shown as a banner).
+    vendorBusinessTypes: vendorProfile?.businessTypes,
+    vendorBillingModel: vendorProfile?.billingModel,
+    vendorBillingOk: vendorProfile?.billingModel
+      ? vendorProfile.billingModel === 'COMMISSION' || (!!vendorProfile.subscription && vendorProfile.subscription.accessUntil > new Date())
+      : undefined,
+    vendorSubscriptionStatus: vendorProfile?.subscription?.status,
     riderStatus: riderProfile ? effectiveRiderStatus(riderProfile) : undefined,
     companyStatus: logisticsCompany?.status ?? undefined
   };
@@ -484,6 +654,79 @@ router.post(
   })
 );
 
+// Phone verification by SMS code (lib/phoneVerification.ts).
+router.post(
+  '/me/phone/send',
+  requireAuth,
+  phoneCodeLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = z.object({ phone: z.string().trim().min(7).max(20) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Enter your mobile number' });
+    try {
+      return res.json(await sendPhoneCode(req.user!.sub, parsed.data.phone));
+    } catch (err) {
+      if (err instanceof PhoneError) return res.status(err.status).json({ error: err.message, code: err.code });
+      throw err;
+    }
+  })
+);
+
+router.post(
+  '/me/phone/verify',
+  requireAuth,
+  phoneCodeLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = z.object({ code: z.string().trim().max(10) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Enter the code' });
+    try {
+      await verifyPhoneCode(req.user!.sub, parsed.data.code);
+      const user = await prisma.user.findUnique({ where: { id: req.user!.sub }, select: SELECT });
+      return res.json({ user: user ? await serialize(user) : null });
+    } catch (err) {
+      if (err instanceof PhoneError) return res.status(err.status).json({ error: err.message, code: err.code });
+      throw err;
+    }
+  })
+);
+
+// Invite friends: this account's code, free deliveries waiting, and how many joined.
+router.get(
+  '/me/referral',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const id = req.user!.sub;
+    const [code, me, invited, rewarded] = await Promise.all([
+      referralCodeFor(id),
+      prisma.user.findUnique({ where: { id }, select: { freeDeliveryCredits: true } }),
+      prisma.referral.count({ where: { referrerId: id } }),
+      prisma.referral.count({ where: { referrerId: id, status: 'REWARDED' } })
+    ]);
+    const web = (process.env.WEB_APP_URL ?? 'https://4fgmonitor.com').replace(/\/+$/, '');
+    return res.json({
+      code,
+      freeDeliveryCredits: me?.freeDeliveryCredits ?? 0,
+      invited,
+      rewarded,
+      shareUrl: `${web}/sign-up?ref=${code}`,
+      shareText: `Get your cooking gas delivered with 4FG Monitor. Sign up with my code ${code} and we both get a free delivery after your first order: ${web}/sign-up?ref=${code}`
+    });
+  })
+);
+
+// "Download my data" (NDPA access request). See lib/dataExport.ts for what is left out.
+router.get(
+  '/me/data',
+  requireAuth,
+  exportLimiter,
+  asyncHandler(async (req, res) => {
+    const data = await exportUserData(req.user!.sub);
+    if (!data) return res.status(404).json({ error: 'User not found' });
+    res.setHeader('Content-Disposition', `attachment; filename="4fg-my-data-${new Date().toISOString().slice(0, 10)}.json"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(data);
+  })
+);
+
 const updateSchema = z.object({
   name: z.string().min(1).optional(),
   phone: z.string().min(1).nullable().optional(),
@@ -494,7 +737,11 @@ const updateSchema = z.object({
   pushEnabled: z.boolean().optional(),
   emailNotifEnabled: z.boolean().optional(),
   smsAlertsEnabled: z.boolean().optional(),
-  unitPreference: z.enum(['KG', 'LBS']).optional()
+  unitPreference: z.enum(['KG', 'LBS']).optional(),
+  /** Promotional email consent (NDPA): a yes records when, a no clears it. */
+  marketingOptIn: z.boolean().optional(),
+  /** Product-usage analytics consent. */
+  analyticsOptIn: z.boolean().optional()
 });
 
 router.patch(
@@ -507,7 +754,7 @@ router.patch(
     }
 
     const id = req.user!.sub;
-    const { avatarKey, avatarUrl: _legacy, ...fields } = result.data;
+    const { avatarKey, avatarUrl: _legacy, marketingOptIn, ...fields } = result.data;
     const avatarChange = avatarKey !== undefined ? avatarKey : _legacy === null ? null : undefined;
     if (avatarChange) {
       // Only a key issued to this user, under their own prefix, that was actually uploaded.
@@ -515,16 +762,23 @@ router.patch(
       if (problem) return res.status(400).json({ error: problem });
     }
 
-    const before = avatarChange !== undefined
-      ? await prisma.user.findUnique({ where: { id }, select: { avatarUrl: true } })
+    const before = avatarChange !== undefined || fields.phone !== undefined
+      ? await prisma.user.findUnique({ where: { id }, select: { avatarUrl: true, phone: true } })
       : null;
+    const phoneChanged = fields.phone !== undefined && (fields.phone ?? null) !== (before?.phone ?? null);
     const user = await prisma.user.update({
       where: { id },
-      data: { ...fields, ...(avatarChange !== undefined ? { avatarUrl: avatarChange } : {}) },
+      data: {
+        ...fields,
+        // A typed-in number is no longer the verified one.
+        ...(phoneChanged ? { phoneVerifiedAt: null } : {}),
+        ...(marketingOptIn !== undefined ? marketingChange(marketingOptIn, 'settings') : {}),
+        ...(avatarChange !== undefined ? { avatarUrl: avatarChange } : {})
+      },
       select: SELECT
     });
     // Replacing or removing the picture deletes the old file (best effort).
-    if (before?.avatarUrl && before.avatarUrl !== avatarChange) await deleteImage(before.avatarUrl);
+    if (avatarChange !== undefined && before?.avatarUrl && before.avatarUrl !== avatarChange) await deleteImage(before.avatarUrl);
 
     return res.json({ user: await serialize(user) });
   })
@@ -592,7 +846,8 @@ router.get(
   })
 );
 
-const deleteAccountSchema = z.object({ password: z.string().min(1, 'Enter your password to confirm') });
+// A password, or for Google/Apple-only accounts a fresh token from the same provider.
+const deleteAccountSchema = z.object(reauthFields);
 
 /**
  * Self-service erasure for every account type. What is removed, and what blocks
@@ -609,9 +864,10 @@ router.delete(
 
     const user = await prisma.user.findUnique({ where: { id: req.user!.sub } });
     if (!user) return res.status(404).json({ error: 'User not found' });
+    if (!hasProof(result.data)) return res.status(400).json({ error: proofHint(user), code: 'REAUTH_REQUIRED' });
 
     try {
-      await eraseAccount(user, result.data.password);
+      await eraseAccount(user, result.data);
     } catch (err) {
       if (err instanceof DeletionBlocked) return res.status(err.status).json({ error: err.message, code: err.code });
       throw err;

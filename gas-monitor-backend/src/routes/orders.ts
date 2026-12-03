@@ -1,4 +1,5 @@
 import { Router, type Response } from 'express';
+import { ProductReviewError, productReviewSchema, submitProductReviews } from '../lib/productReviews';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
@@ -8,6 +9,13 @@ import { CALLBACK_URL } from '../lib/paystack';
 import { planVendorSplit } from '../lib/settlement';
 import { confirmOrder } from '../lib/orderPayment';
 import { newDeliveryPin } from '../lib/dispatch';
+import { isReviewerEmail } from '../lib/reviewAccess';
+import { applyDiscounts, type Discounted } from '../lib/discounts';
+import { PromoError } from '../lib/promos';
+import { reviewSchema, ReviewError, submitReview } from '../lib/reviews';
+import { ChatError, listMessages, messageSchema, sendMessage, trackingFor } from '../lib/orderChat';
+import { chatLimiter } from '../lib/security';
+import { refundFreeDeliveryCredit, useFreeDeliveryCredit } from '../lib/referrals';
 import {
   GatewayError,
   defaultGateway,
@@ -19,12 +27,16 @@ import {
 } from '../lib/gateways';
 import { asyncHandler } from '../lib/asyncHandler';
 import {
+  MAX_CART_LINES,
   MAX_ORDER_QUANTITY,
   PLATFORM_PRODUCTS,
   PricingError,
+  lineOf,
+  priceCart,
   priceListingOrder,
   pricePlatformOrder,
   type PlatformProduct,
+  type PricedLine,
   type PricedOrder
 } from '../lib/pricing';
 
@@ -39,7 +51,12 @@ router.get(
       orderBy: { createdAt: 'desc' },
       include: {
         vendor: { select: { businessName: true, businessAddress: true } },
-        rider: { select: { phone: true, user: { select: { name: true } } } }
+        rider: { select: { phone: true, user: { select: { name: true } } } },
+        review: { select: { vendorRating: true, riderRating: true, comment: true, createdAt: true } },
+        // The customer's product ratings on this order (accessories).
+        productReviews: { select: { listingId: true, rating: true, comment: true, createdAt: true } },
+        // Cart lines (empty for orders placed before carts).
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     return res.json({ orders });
@@ -65,13 +82,96 @@ router.get(
       where: { id, consumerId: req.user!.sub },
       include: {
         vendor: { select: { businessName: true, businessAddress: true } },
-        rider: { select: { phone: true, user: { select: { name: true } } } }
+        rider: { select: { phone: true, user: { select: { name: true } } } },
+        review: { select: { vendorRating: true, riderRating: true, comment: true, createdAt: true } },
+        // The customer's product ratings on this order (accessories).
+        productReviews: { select: { listingId: true, rating: true, comment: true, createdAt: true } },
+        // Cart lines (empty for orders placed before carts).
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
     return res.json({ order });
+  })
+);
+
+// Chat with the rider while they have the order (lib/orderChat.ts).
+router.get(
+  '/:id/messages',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    try {
+      return res.json(await listMessages(req.params.id, req.user!.sub, 'CUSTOMER'));
+    } catch (err) {
+      if (err instanceof ChatError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  })
+);
+
+router.post(
+  '/:id/messages',
+  requireAuth,
+  chatLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = messageSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    try {
+      return res.status(201).json({ message: await sendMessage(req.params.id, req.user!.sub, 'CUSTOMER', parsed.data.body) });
+    } catch (err) {
+      if (err instanceof ChatError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  })
+);
+
+// Where the rider is, while they bring this customer's order.
+router.get(
+  '/:id/tracking',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    try {
+      return res.json(await trackingFor(req.params.id, req.user!.sub));
+    } catch (err) {
+      if (err instanceof ChatError) return res.status(err.status).json({ error: err.message });
+      throw err;
+    }
+  })
+);
+
+// Rate a delivered order: the supplier (required) and the rider (optional). Once per order.
+router.post(
+  '/:id/review',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const parsed = reviewSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    try {
+      const review = await submitReview(req.user!.sub, req.params.id, parsed.data);
+      return res.status(201).json({ review: { vendorRating: review.vendorRating, riderRating: review.riderRating, comment: review.comment, createdAt: review.createdAt } });
+    } catch (err) {
+      if (err instanceof ReviewError) return res.status(err.status).json({ error: err.message, code: err.code });
+      throw err;
+    }
+  })
+);
+
+/** Ratings for the accessories in a delivered order (lib/productReviews.ts). */
+router.post(
+  '/:id/product-reviews',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const parsed = productReviewSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    try {
+      const saved = await submitProductReviews(req.user!.sub, req.params.id, parsed.data);
+      return res.status(201).json({ saved });
+    } catch (err) {
+      if (err instanceof ProductReviewError) return res.status(err.status).json({ error: err.message, code: err.code });
+      throw err;
+    }
   })
 );
 
@@ -86,19 +186,46 @@ const orderItemShape = {
   product: z.enum(Object.keys(PLATFORM_PRODUCTS) as [PlatformProduct, ...PlatformProduct[]]).optional(),
   supplierName: z.string().min(1).optional(),
   totalAmount: z.number().positive().optional(),
-  cylinderSize: z.string().min(1),
+  // Required for a single item; a cart sends `items` instead.
+  cylinderSize: z.string().min(1).optional(),
   /** With cylinderSize "Loose": how much gas, by weight (kg) or by money (naira). Exactly one. */
   looseKg: z.number().positive().optional(),
   looseAmount: z.number().int().positive().optional(),
-  quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY, `You can order at most ${MAX_ORDER_QUANTITY} at a time`),
+  quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY, `You can order at most ${MAX_ORDER_QUANTITY} at a time`).optional(),
+  /** A cart: several listings from ONE supplier branch, one delivery (lib/pricing.ts priceCart). */
+  items: z
+    .array(
+      z.object({
+        listingId: z.string().uuid(),
+        cylinderSize: z.string().min(1),
+        quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY, `You can order at most ${MAX_ORDER_QUANTITY} of an item`),
+        looseKg: z.number().positive().optional(),
+        looseAmount: z.number().int().positive().optional()
+      })
+    )
+    .min(1, 'Your cart is empty')
+    .max(MAX_CART_LINES, `A cart can hold up to ${MAX_CART_LINES} items`)
+    .optional(),
   deliveryAddress: z.string().min(5),
   /** The gateway the customer chose (see GET /payment-providers). Omitted by older clients: the default is used. */
-  paymentProvider: z.string().optional()
+  paymentProvider: z.string().optional(),
+  /** A promo code (lib/promos.ts). Signed-in checkout only. */
+  promoCode: z.string().trim().max(30).optional(),
+  /** Use one referral free-delivery credit (lib/referrals.ts). Signed-in checkout only. */
+  useFreeDelivery: z.boolean().optional()
 };
 
 type OrderItem = z.infer<z.ZodObject<typeof orderItemShape>>;
 
 function checkOrderItem(item: OrderItem, ctx: z.RefinementCtx) {
+  if (item.items) {
+    if (item.listingId || item.product) ctx.addIssue({ code: 'custom', message: 'Send either a cart (items) or a single item, not both' });
+    return;
+  }
+  if (!item.cylinderSize || item.quantity == null) {
+    ctx.addIssue({ code: 'custom', message: 'cylinderSize and quantity are required' });
+    return;
+  }
   if (item.listingId && item.product) {
     ctx.addIssue({ code: 'custom', message: 'Order either a listing or a product, not both' });
   } else if (!item.listingId && !item.product) {
@@ -112,18 +239,27 @@ function checkOrderItem(item: OrderItem, ctx: z.RefinementCtx) {
   }
 }
 
-async function priceOrder(item: OrderItem): Promise<PricedOrder> {
+async function priceOrder(item: OrderItem, buyerEmail: string): Promise<PricedOrder> {
+  if (item.items) return priceCart(item.items, isReviewerEmail(buyerEmail));
+  const cylinderSize = item.cylinderSize!;
+  const quantity = item.quantity!;
   if (item.listingId) {
-    return priceListingOrder(item.listingId, item.cylinderSize, item.quantity, { kg: item.looseKg, amount: item.looseAmount });
+    return priceListingOrder(
+      item.listingId,
+      cylinderSize,
+      quantity,
+      { kg: item.looseKg, amount: item.looseAmount },
+      isReviewerEmail(buyerEmail)
+    );
   }
-  if (item.product) return pricePlatformOrder(item.product, item.cylinderSize, item.quantity);
+  if (item.product) return pricePlatformOrder(item.product, cylinderSize, quantity);
   return { supplierName: item.supplierName!, unitPrice: 0, totalAmount: item.totalAmount! };
 }
 
 /** Prices the order, or answers the request with the pricing error. */
-async function priceOrRespond(item: OrderItem, res: Response): Promise<PricedOrder | null> {
+async function priceOrRespond(item: OrderItem, buyerEmail: string, res: Response): Promise<PricedOrder | null> {
   try {
-    return await priceOrder(item);
+    return await priceOrder(item, buyerEmail);
   } catch (err) {
     if (err instanceof PricingError) {
       res.status(err.status).json({ error: err.message });
@@ -131,6 +267,12 @@ async function priceOrRespond(item: OrderItem, res: Response): Promise<PricedOrd
     }
     throw err;
   }
+}
+
+/** The lines to store: a cart's, or the one line of a listing order. Platform products have none. */
+function linesOf(priced: PricedOrder, cylinderSize: string, quantity: number): PricedLine[] {
+  if (priced.lines?.length) return priced.lines;
+  return priced.listingId ? [lineOf(priced, { cylinderSize, quantity })] : [];
 }
 
 type PaymentOutcome = { code: number; body: Record<string, unknown> };
@@ -178,7 +320,7 @@ async function verifyOrderPayment(reference: string, consumerId?: string): Promi
  */
 async function startOrderPayment(
   gateway: PaymentGateway,
-  order: { id: string; totalAmount: number; deliveryFee: number; vendorId: string | null },
+  order: { id: string; totalAmount: number; deliveryFee: number; vendorId: string | null; discountAmount?: number },
   customer: { email: string; name: string; phone?: string | null },
   meta: { supplierName: string; cylinderSize: string; guestCheckout?: boolean }
 ): Promise<StartedPayment> {
@@ -233,35 +375,72 @@ router.post(
     const gateway = resolveGateway(result.data.paymentProvider);
     if (!gateway) return res.status(400).json({ error: 'That payment method is not available' });
 
-    const priced = await priceOrRespond(result.data, res);
+    const priced = await priceOrRespond(result.data, req.user!.email, res);
     if (!priced) return;
-    const { supplierName, totalAmount, listingId, vendorId, branchId } = priced;
-    // The server decides the stored size and quantity for loose-gas orders.
-    const cylinderSize = priced.cylinderSize ?? result.data.cylinderSize;
-    const quantity = priced.quantity ?? result.data.quantity;
+    const { supplierName, listingId, vendorId, branchId } = priced;
+    // The server decides the stored size and quantity for loose-gas and cart orders.
+    const cylinderSize = priced.cylinderSize ?? result.data.cylinderSize ?? '';
+    const quantity = priced.quantity ?? result.data.quantity ?? 1;
+    const lines = linesOf(priced, cylinderSize, quantity);
 
     const user = await prisma.user.findUnique({ where: { id: req.user!.sub } });
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
 
-    // Create order in PENDING state first so we have an ID for the reference
-    const order = await prisma.order.create({
-      data: {
-        consumerId: req.user!.sub,
-        listingId,
-        vendorId,
-        branchId,
-        supplierName,
-        cylinderSize,
-        quantity,
-        totalAmount,
-        deliveryFee: priced.deliveryFee ?? 0,
-        deliveryAddress,
-        deliveryPin: newDeliveryPin(),
-        status: 'PENDING'
+    // Promo code and free delivery (server-priced orders only).
+    const wantsFree = !!result.data.useFreeDelivery && (priced.deliveryFee ?? 0) > 0 && user.freeDeliveryCredits > 0;
+    let discounted: Discounted | null = null;
+    if (result.data.promoCode || wantsFree) {
+      if (!listingId && !result.data.product) return res.status(400).json({ error: 'Please update the app to use offers' });
+      try {
+        discounted = await applyDiscounts(priced, { userId: user.id, promoCode: result.data.promoCode || undefined, freeDelivery: wantsFree });
+      } catch (err) {
+        if (err instanceof PromoError) return res.status(400).json({ error: err.message, code: 'PROMO_INVALID' });
+        throw err;
       }
-    });
+    }
+    // Take the credit now (compare-and-set); it is given back if the order is never paid.
+    const freeDeliveryUsed = !!discounted?.freeDelivery && (await useFreeDeliveryCredit(user.id));
+    if (discounted?.freeDelivery && !freeDeliveryUsed) {
+      discounted = await applyDiscounts(priced, { userId: user.id, promoCode: result.data.promoCode || undefined, freeDelivery: false });
+    }
+    const totalAmount = discounted?.totalAmount ?? priced.totalAmount;
+
+    // Create order in PENDING state first so we have an ID for the reference
+    let order;
+    try {
+      order = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+          data: {
+            consumerId: req.user!.sub,
+            listingId,
+            vendorId,
+            branchId,
+            supplierName,
+            cylinderSize,
+            quantity,
+            totalAmount,
+            deliveryFee: priced.deliveryFee ?? 0,
+            discountAmount: discounted?.discountAmount ?? 0,
+            freeDeliveryUsed,
+            deliveryAddress,
+            deliveryPin: newDeliveryPin(),
+            status: 'PENDING',
+            ...(lines.length ? { items: { create: lines } } : {})
+          }
+        });
+        if (discounted?.promoId && discounted.promoDiscount > 0) {
+          await tx.promoRedemption.create({
+            data: { promoId: discounted.promoId, userId: user.id, orderId: created.id, discount: discounted.promoDiscount }
+          });
+        }
+        return created;
+      });
+    } catch (err) {
+      if (freeDeliveryUsed) await refundFreeDeliveryCredit(user.id).catch(() => {});
+      throw err;
+    }
 
     try {
       const started = await startOrderPayment(
@@ -278,10 +457,53 @@ router.post(
         email: user.email
       });
     } catch (err: any) {
-      // Clean up the pending order if the gateway could not open a payment
+      // Clean up the pending order if the gateway could not open a payment (the promo use goes with it).
       await prisma.order.delete({ where: { id: order.id } }).catch(() => {});
+      if (freeDeliveryUsed) await refundFreeDeliveryCredit(user.id).catch(() => {});
       return res.status(502).json({ error: err?.message ?? 'Payment initialization failed' });
     }
+  })
+);
+
+/**
+ * What checkout will charge, before paying: the price, a promo code's discount and
+ * a free delivery, worked out exactly as /initialize will. Shows the code's error
+ * (expired, used up…) so the app can say why before the customer pays.
+ */
+const quoteSchema = z
+  .object({ ...orderItemShape, deliveryAddress: z.string().optional() })
+  .superRefine((v, ctx) => checkOrderItem({ ...v, deliveryAddress: v.deliveryAddress ?? '' }, ctx));
+
+router.post(
+  '/quote',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = quoteSchema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    const priced = await priceOrRespond({ ...result.data, deliveryAddress: result.data.deliveryAddress ?? '' }, req.user!.email, res);
+    if (!priced) return;
+    const user = await prisma.user.findUnique({ where: { id: req.user!.sub }, select: { id: true, freeDeliveryCredits: true } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const wantsFree = !!result.data.useFreeDelivery && user.freeDeliveryCredits > 0;
+    let promoError: string | null = null;
+    let d: Discounted | null = null;
+    try {
+      d = await applyDiscounts(priced, { userId: user.id, promoCode: result.data.promoCode || undefined, freeDelivery: wantsFree });
+    } catch (err) {
+      if (!(err instanceof PromoError)) throw err;
+      promoError = err.message;
+      d = await applyDiscounts(priced, { userId: user.id, freeDelivery: wantsFree });
+    }
+    return res.json({
+      subtotal: d.subtotal,
+      deliveryFee: d.deliveryFee,
+      promoDiscount: d.promoDiscount,
+      freeDelivery: d.freeDelivery,
+      discountAmount: d.discountAmount,
+      totalAmount: d.totalAmount,
+      freeDeliveryCredits: user.freeDeliveryCredits,
+      promoError
+    });
   })
 );
 
@@ -319,11 +541,15 @@ router.post(
     const gateway = resolveGateway(result.data.paymentProvider);
     if (!gateway) return res.status(400).json({ error: 'That payment method is not available' });
 
-    const priced = await priceOrRespond(result.data, res);
+    if (result.data.promoCode || result.data.useFreeDelivery) {
+      return res.status(400).json({ error: 'Sign in to use a promo code or a free delivery', code: 'SIGN_IN_FOR_OFFERS' });
+    }
+    const priced = await priceOrRespond(result.data, email, res);
     if (!priced) return;
     const { supplierName, totalAmount, listingId, vendorId, branchId } = priced;
-    const cylinderSize = priced.cylinderSize ?? result.data.cylinderSize;
-    const quantity = priced.quantity ?? result.data.quantity;
+    const cylinderSize = priced.cylinderSize ?? result.data.cylinderSize ?? '';
+    const quantity = priced.quantity ?? result.data.quantity ?? 1;
+    const lines = linesOf(priced, cylinderSize, quantity);
 
     // Attach the order to an existing account with this email, or create a
     // lightweight guest account (unverified, random password) to own the order.
@@ -334,6 +560,7 @@ router.post(
           email,
           name: name?.trim() || 'Guest customer',
           password: await bcrypt.hash(randomUUID(), 10),
+          passwordSet: false,
           role: 'CONSUMER',
           emailVerified: false
         }
@@ -353,7 +580,8 @@ router.post(
         deliveryFee: priced.deliveryFee ?? 0,
         deliveryAddress,
         deliveryPin: newDeliveryPin(),
-        status: 'PENDING'
+        status: 'PENDING',
+        ...(lines.length ? { items: { create: lines } } : {})
       }
     });
 

@@ -6,9 +6,11 @@ import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, Navigation, Phone, Store, User } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
 import { riderApi, RiderOrder } from '@/lib/api';
+import { OrderChat } from '@/components/orders/OrderChat';
 import { formatNaira } from '@/lib/format';
 import { RIDER_STATUS_BADGE, RIDER_STATUS_LABEL, mapsUrl, orderRef, supplierLabel } from '@/lib/rider';
 import { AdvanceOrderButton } from '@/components/rider/AdvanceOrderButton';
+import { orderLabel } from '@/lib/order-label';
 
 export default function DeliveryDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -158,7 +160,7 @@ function DeliveryDetail({ id }: { id: string }) {
             <dl className="mt-3 space-y-2 text-sm">
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Cylinder</dt>
-                <dd className="font-medium text-foreground">{order.cylinderSize}</dd>
+                <dd className="font-medium text-foreground">{orderLabel(order)}</dd>
               </div>
               <div className="flex justify-between">
                 <dt className="text-muted-foreground">Quantity</dt>
@@ -171,6 +173,8 @@ function DeliveryDetail({ id }: { id: string }) {
             </dl>
             <p className="mt-3 text-xs text-muted-foreground">Paid online — no cash to collect.</p>
           </section>
+
+          <OrderChat orderId={order.id} side="RIDER" />
 
           <AdvanceOrderButton order={order} onDone={load} size="lg" className="w-full" />
         </>

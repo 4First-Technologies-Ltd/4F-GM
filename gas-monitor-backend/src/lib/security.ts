@@ -57,6 +57,12 @@ export const inviteLimiter = limiter(15 * MIN, 60);
 export const inviteSendLimiter = limiter(60 * MIN, 30, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));
 export const contactLimiter = limiter(60 * MIN, 5);
 export const guestOrderLimiter = limiter(15 * MIN, 20);
+/** "Download my data": 5 an hour per account (the export reads every table). */
+/** Chat messages: 30 a minute per account. */
+export const chatLimiter = limiter(MIN, 30, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));
+/** Phone codes: on top of the per-account rules in lib/phoneVerification.ts. */
+export const phoneCodeLimiter = limiter(60 * MIN, 10, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));
+export const exportLimiter = limiter(60 * MIN, 5, (req: Request) => (req.user?.sub ?? (ipKey(req) || "anon")));
 /** Each call mints an upload link, so cap how many a vendor can request. */
 export const documentUploadLimiter = limiter(60 * MIN, 30);
 /** Each newsletter sign-up sends an email to an address the caller chose. */

@@ -6,6 +6,7 @@ import { vendorApi, Branch, OrderStatus, VendorOrder } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
 import { RIDER_STATUS_BADGE, RIDER_STATUS_LABEL, orderRef } from '@/lib/rider';
 import { AcceptRejectActions } from '@/components/orders/AcceptRejectActions';
+import { orderLabel } from '@/lib/order-label';
 
 type StatusFilter = 'ALL' | OrderStatus;
 
@@ -163,7 +164,7 @@ export function VendorOrders() {
                     </span>
                   </td>
                   <td className="px-6 py-4 text-sm text-foreground whitespace-nowrap">
-                    {order.cylinderSize} × {order.quantity}
+                    {orderLabel(order)}
                   </td>
                   <td className="px-6 py-4 text-sm font-medium text-foreground whitespace-nowrap">
                     {formatNaira(order.totalAmount)}

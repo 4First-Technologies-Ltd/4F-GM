@@ -15,6 +15,7 @@ import {
   supplierLabel
 } from '@/lib/rider';
 import { AdvanceOrderButton } from './AdvanceOrderButton';
+import { orderLabel } from '@/lib/order-label';
 
 export function RiderOrderCard({
   order,
@@ -88,7 +89,7 @@ export function RiderOrderCard({
 
       <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs font-medium text-muted-foreground">
         <span>
-          {order.quantity} × {order.cylinderSize}
+          {orderLabel(order)}
         </span>
         <span>
           {formatNaira(order.totalAmount)} · {date}

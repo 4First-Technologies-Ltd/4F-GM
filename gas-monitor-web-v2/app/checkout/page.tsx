@@ -4,7 +4,8 @@ import { Suspense, useEffect, useState, FormEvent } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
-import { ordersApi, InitializeOrderResult, PaymentProviderOption } from '@/lib/api';
+import { ordersApi, InitializeOrderResult, PaymentProviderOption, type OrderQuote } from '@/lib/api';
+import { OffersBox } from '@/components/checkout/OffersBox';
 import { formatNaira } from '@/lib/format';
 import { Input } from '@/components/motion/input';
 import { Checkbox } from '@/components/motion/checkbox';
@@ -111,6 +112,10 @@ function CheckoutContent() {
   // if the list cannot be loaded the server default is used.
   const [providers, setProviders] = useState<PaymentProviderOption[]>([]);
   const [provider, setProvider] = useState('');
+  // Offers (signed-in only): promo code and referral free delivery, priced by the server.
+  const [promoCode, setPromoCode] = useState('');
+  const [useFree, setUseFree] = useState(false);
+  const [quote, setQuote] = useState<OrderQuote | null>(null);
   useEffect(() => {
     let cancelled = false;
     ordersApi
@@ -196,9 +201,13 @@ function CheckoutContent() {
     return (
       <div className="max-w-md mx-auto">
         <div className="rounded-2xl bg-card border border-border p-6">
-          <h3 className="text-lg font-semibold text-foreground mb-2">Out of stock</h3>
+          <h3 className="text-lg font-semibold text-foreground mb-2">
+            {item.hours === 'Out of stock' ? 'Out of stock' : 'Not taking orders right now'}
+          </h3>
           <p className="text-sm text-muted-foreground mb-4">
-            {item.vendor} has marked this listing as out of stock. Try another vendor in the marketplace.
+            {item.hours === 'Out of stock'
+              ? `${item.vendor} has marked this listing as out of stock. Try another vendor in the marketplace.`
+              : `${item.vendor}: ${item.hours}. Try again then, or choose another vendor in the marketplace.`}
           </p>
           <Link
             href="/marketplace"
@@ -222,10 +231,23 @@ function CheckoutContent() {
 
   // Vendor listings are priced per kg, so the unit price follows the chosen size.
   const unitPrice = priceFor(item, size) ?? item.price!;
+  // An accessory has no sizes; when the vendor counts stock, you cannot order more than is left.
+  const isAccessory = item.kind === 'ACCESSORY';
+  const maxQty = isAccessory && item.stockQty != null ? Math.max(1, Math.min(MAX_QUANTITY, item.stockQty)) : MAX_QUANTITY;
   const subtotal = buy === 'size' ? unitPrice * quantity : loose.gasCost;
   const deliveryFee = item.deliveryFee ?? DELIVERY_FEE;
-  const total = subtotal + deliveryFee;
   const isGuest = !user;
+  // The server quote (promo, free delivery) wins once it arrives; guests pay the list price.
+  const activeQuote = !isGuest ? quote : null;
+  const total = activeQuote ? activeQuote.totalAmount : subtotal + deliveryFee;
+  // Vendor listings (gas or accessory) carry a kind; platform products (the 4FG Monitor) do not.
+  const isVendorListing = !!item.kind;
+  const quoteItem = {
+    ...(isVendorListing ? { listingId: item.id } : { product: 'MONITOR' as const }),
+    ...(buy === 'size'
+      ? { cylinderSize: size, quantity }
+      : { cylinderSize: 'Loose', quantity: 1, ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) })
+  };
 
   async function handleSignin(e: FormEvent) {
     e.preventDefault();
@@ -301,7 +323,7 @@ function CheckoutContent() {
       // The backend prices the order from what is being bought; the total shown
       // here is a preview and the amount charged comes back in `result.amount`.
       const payload = {
-        ...(item!.pricePerKg != null
+        ...(isVendorListing
           ? { listingId: item!.id }
           : { product: 'MONITOR' as const }),
         ...(buy === 'size'
@@ -312,7 +334,9 @@ function CheckoutContent() {
               ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost })
             }),
         deliveryAddress: composedAddress,
-        ...(provider ? { paymentProvider: provider } : {})
+        ...(provider ? { paymentProvider: provider } : {}),
+        ...(!isGuest && promoCode && !activeQuote?.promoError ? { promoCode } : {}),
+        ...(!isGuest && useFree && activeQuote?.freeDelivery ? { useFreeDelivery: true } : {})
       };
       const result = isGuest
         ? await ordersApi.guestInitialize({ ...payload, email: guestEmail, name: fullName })
@@ -995,6 +1019,7 @@ function CheckoutContent() {
 
             {buy === 'size' && (
             <>
+            {!isAccessory && (
             <div>
               <label htmlFor="sum-size" className="block text-sm font-medium text-foreground mb-2">
                 Size / variant
@@ -1012,6 +1037,7 @@ function CheckoutContent() {
                 ))}
               </select>
             </div>
+            )}
 
             <div>
               <label htmlFor="sum-qty" className="block text-sm font-medium text-foreground mb-2">
@@ -1031,24 +1057,27 @@ function CheckoutContent() {
                   id="sum-qty"
                   type="number"
                   min={minQty}
-                  max={MAX_QUANTITY}
+                  max={maxQty}
                   value={quantity}
                   onChange={(e) => {
                     const v = Number(e.target.value);
-                    if (Number.isFinite(v)) setQuantity(Math.min(MAX_QUANTITY, Math.max(minQty, Math.round(v))));
+                    if (Number.isFinite(v)) setQuantity(Math.min(maxQty, Math.max(minQty, Math.round(v))));
                   }}
                   className="flex-1 px-3 py-2 rounded-lg border border-border bg-background text-foreground text-center focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-transparent transition-colors"
                 />
                 <button
                   type="button"
-                  onClick={() => setQuantity((q) => Math.min(MAX_QUANTITY, q + 1))}
-                  disabled={quantity >= MAX_QUANTITY}
+                  onClick={() => setQuantity((q) => Math.min(maxQty, q + 1))}
+                  disabled={quantity >= maxQty}
                   className="px-3 py-2 rounded-lg border border-border hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                   aria-label="Increase quantity"
                 >
                   +
                 </button>
               </div>
+              {isAccessory && item.stockQty != null && item.stockQty <= 5 && (
+                <p className="mt-2 text-xs text-amber-700">Only {item.stockQty} left.</p>
+              )}
               {minQty > 1 && (
                 <p className="mt-2 text-xs text-muted-foreground">
                   Minimum order {minQty} units — sold in trade packs by {item.vendor}.
@@ -1058,6 +1087,20 @@ function CheckoutContent() {
             </>
             )}
           </div>
+
+          {!isGuest ? (
+            <OffersBox
+              item={quoteItem}
+              ready={looseReady}
+              promoCode={promoCode}
+              onPromoCode={setPromoCode}
+              useFree={useFree}
+              onUseFree={setUseFree}
+              onQuote={setQuote}
+            />
+          ) : (
+            <p className="border-b border-border py-4 text-xs text-muted-foreground">Have a promo code? Sign in to use it.</p>
+          )}
 
           {/* Totals */}
           <dl className="py-6 space-y-3 border-b border-border">
@@ -1073,8 +1116,22 @@ function CheckoutContent() {
             </div>
             <div className="flex justify-between">
               <dt className="text-sm text-muted-foreground">Delivery fee</dt>
-              <dd className="text-sm font-medium text-foreground">{formatNaira(deliveryFee)}</dd>
+              <dd className={`text-sm font-medium ${activeQuote?.freeDelivery ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
+                {formatNaira(deliveryFee)}
+              </dd>
             </div>
+            {activeQuote?.freeDelivery && (
+              <div className="flex justify-between text-primary">
+                <dt className="text-sm">Free delivery (invite reward)</dt>
+                <dd className="text-sm font-medium">−{formatNaira(activeQuote.deliveryFee)}</dd>
+              </div>
+            )}
+            {activeQuote && activeQuote.promoDiscount > 0 && (
+              <div className="flex justify-between text-primary">
+                <dt className="text-sm">Promo {promoCode}</dt>
+                <dd className="text-sm font-medium">−{formatNaira(activeQuote.promoDiscount)}</dd>
+              </div>
+            )}
             <div className="flex justify-between pt-3 border-t border-border">
               <dt className="font-semibold text-foreground">Total</dt>
               <dd className="font-bold text-foreground text-lg" aria-live="polite">

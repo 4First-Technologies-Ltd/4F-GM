@@ -157,7 +157,7 @@ export default function EarningsScreen() {
                         {naira(e.grossAmount)} gas − {naira(e.commissionAmount)} commission ({e.commissionPercent}%)
                       </Text>
                       <Text style={s.rowMeta} numberOfLines={1}>
-                        {e.order.cylinderSize} × {e.order.quantity} · {fmtDate(e.createdAt)}
+                        {e.order ? `${e.order.cylinderSize} × ${e.order.quantity}` : `Call-out: ${e.serviceRequest?.service.title ?? 'service visit'}`} · {fmtDate(e.createdAt)}
                       </Text>
                     </View>
                     <View style={[s.badge, { backgroundColor: st.bg }]}>

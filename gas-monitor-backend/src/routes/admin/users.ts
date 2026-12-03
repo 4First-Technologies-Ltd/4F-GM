@@ -139,6 +139,17 @@ router.get(
         emailNotifEnabled: true,
         smsAlertsEnabled: true,
         unitPreference: true,
+        marketingOptIn: true,
+        marketingConsentAt: true,
+        marketingConsentSource: true,
+        ageConfirmedAt: true,
+        analyticsOptIn: true,
+        phoneVerifiedAt: true,
+        freeDeliveryCredits: true,
+        referralCode: true,
+        passwordSet: true,
+        googleId: true,
+        appleId: true,
         createdAt: true,
         updatedAt: true,
         vendorProfile: {
@@ -242,7 +253,12 @@ router.get(
       ? { ...user.vendorProfile, logoUrl: publicImageUrl(user.vendorProfile.logoUrl), documents: await withViewUrls(user.vendorProfile.documents) }
       : user.vendorProfile;
 
-    return res.json({ user: { ...user, avatarUrl: publicImageUrl(user.avatarUrl), vendorProfile, totalSpend: spend._sum.totalAmount ?? 0 } });
+    // Provider ids stay on the server; support only needs to know how the person signs in.
+    const { passwordSet, googleId, appleId, ...rest } = user;
+    const signInMethods = { password: passwordSet, google: !!googleId, apple: !!appleId };
+    return res.json({
+      user: { ...rest, signInMethods, avatarUrl: publicImageUrl(user.avatarUrl), vendorProfile, totalSpend: spend._sum.totalAmount ?? 0 }
+    });
   })
 );
 
