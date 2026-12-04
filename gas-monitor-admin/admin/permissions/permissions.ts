@@ -39,7 +39,10 @@ export const ROLE_LABEL: Record<AdminRole, string> = {
  * role that names them explicitly (SUPER_ADMIN's `*` always does), so a new
  * role or a wildcard can never silently expose them.
  *
- *   audit.read    - who did what; super admin only
+ *   audit.read    - who did what (admin actions and user activity); super admin only
+ *
+ * (signInErrors.read, failed Google/Apple sign-ins, is deliberately an ordinary read:
+ * support needs it to help someone who cannot sign in.)
  *   security.read - IP blocklist; super admin only
  *   admins.read   - the admin list; granted to OPERATIONS by name below
  *   logs.read     - server logs (stack traces, paths); super admin only

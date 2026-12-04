@@ -182,7 +182,9 @@ export function SocialSignIn({
           Continue with Apple
         </button>
       )}
-      {showGoogle && <div ref={googleEl} className="flex min-h-11 w-full justify-center" />}
+      {/* Google's button is a light-scheme iframe; in dark mode a scheme mismatch makes the
+          browser paint an opaque white box behind it. Matching the scheme keeps it transparent. */}
+      {showGoogle && <div ref={googleEl} className="flex min-h-11 w-full justify-center" style={{ colorScheme: 'light' }} />}
     </div>
     </>
   );

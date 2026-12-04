@@ -26,6 +26,27 @@ export class SignInCancelled extends Error {
   }
 }
 
+/**
+ * Sends the real error to the admin "Sign-in errors" page (backend lib/signInErrors.ts);
+ * the person still sees a short message. Fire and forget, never sends a token.
+ */
+export function reportSignInError(provider: 'google' | 'apple', code: string | null, message: string, detail?: string | null) {
+  const base = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:9000';
+  void fetch(`${base}/api/auth/social/error`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    keepalive: true,
+    body: JSON.stringify({
+      provider,
+      platform: 'web',
+      code: code?.slice(0, 80) ?? null,
+      message: (message || 'Unknown error').slice(0, 500),
+      detail: [detail, `origin=${window.location.origin}`].filter(Boolean).join(' · ').slice(0, 2000),
+      osVersion: navigator.userAgent.slice(0, 40)
+    })
+  }).catch(() => {});
+}
+
 const loading = new Map<string, Promise<void>>();
 
 function loadScript(src: string): Promise<void> {
@@ -72,9 +93,17 @@ declare global {
  */
 export async function renderGoogleButton(el: HTMLElement, onToken: (idToken: string) => void, text: 'continue_with' | 'signin_with' = 'continue_with') {
   if (!GOOGLE_CLIENT_ID) throw new Error('Google sign-in is not set up.');
-  await loadScript(GOOGLE_SRC);
+  try {
+    await loadScript(GOOGLE_SRC);
+  } catch (err) {
+    reportSignInError('google', 'SCRIPT_LOAD_FAILED', (err as Error).message, GOOGLE_SRC);
+    throw err;
+  }
   const id = window.google?.accounts.id;
-  if (!id) throw new Error('Google sign-in did not load.');
+  if (!id) {
+    reportSignInError('google', 'SCRIPT_NOT_READY', 'google.accounts.id missing after the script loaded');
+    throw new Error('Google sign-in did not load.');
+  }
   id.initialize({
     client_id: GOOGLE_CLIENT_ID,
     ux_mode: 'popup',
@@ -102,9 +131,17 @@ export interface AppleWebCredential {
 /** Opens Apple's sign-in popup. Throws SignInCancelled when the person closes it. */
 export async function appleSignIn(): Promise<AppleWebCredential> {
   if (!APPLE_SERVICES_ID) throw new Error('Sign in with Apple is not set up.');
-  await loadScript(APPLE_SRC);
+  try {
+    await loadScript(APPLE_SRC);
+  } catch (err) {
+    reportSignInError('apple', 'SCRIPT_LOAD_FAILED', (err as Error).message, APPLE_SRC);
+    throw err;
+  }
   const auth = window.AppleID?.auth;
-  if (!auth) throw new Error('Sign in with Apple did not load.');
+  if (!auth) {
+    reportSignInError('apple', 'SCRIPT_NOT_READY', 'AppleID.auth missing after the script loaded');
+    throw new Error('Sign in with Apple did not load.');
+  }
   auth.init({
     clientId: APPLE_SERVICES_ID,
     scope: 'name email',
@@ -122,6 +159,7 @@ export async function appleSignIn(): Promise<AppleWebCredential> {
   } catch (err) {
     const code = (err as { error?: string })?.error;
     if (code === 'popup_closed_by_user' || code === 'user_cancelled_authorize') throw new SignInCancelled();
+    reportSignInError('apple', code ?? null, err instanceof Error ? err.message : JSON.stringify(err).slice(0, 500), `servicesId=${APPLE_SERVICES_ID}`);
     throw new Error('Sign in with Apple failed. Please try again.');
   }
 }

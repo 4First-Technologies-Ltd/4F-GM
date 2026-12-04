@@ -75,3 +75,5 @@ export const newsletterLimiter = limiter(60 * MIN, 8);
 export const testerUploadLimiter = limiter(60 * MIN, 60, (req: Request) => (req.tester?.id ?? (ipKey(req) || 'anon')));
 /** Filing reports and comments: generous for real testers, stops a runaway script. */
 export const testerWriteLimiter = limiter(60 * MIN, 60, (req: Request) => (req.tester?.id ?? (ipKey(req) || 'anon')));
+/** Public sign-in error reports from the apps: enough for real retries, not a flood. */
+export const signInErrorLimiter = limiter(15 * MIN, 20);

@@ -858,3 +858,44 @@ export interface WaitlistSummary {
   cityCount: number;
   cities: { city: string; signups: number }[];
 }
+
+/** GET /api/admin/audit/users — what customers, vendors, managers, riders and companies did. */
+export interface UserActivityRow {
+  id: string;
+  userId: string;
+  actorName: string;
+  actorEmail: string;
+  actorRole: 'CONSUMER' | 'VENDOR' | 'RIDER' | 'BRANCH_MANAGER' | 'LOGISTICS_COMPANY';
+  action: string;
+  resource: string;
+  resourceId: string | null;
+  summary: string;
+  metadata: Record<string, unknown> | null;
+  client: 'app' | 'web' | null;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+/** GET /api/admin/sign-in-errors — a failed Google/Apple sign-in with the real reason. */
+export interface SignInErrorRow {
+  id: string;
+  provider: 'google' | 'apple';
+  platform: string;
+  stage: 'device' | 'server';
+  code: string | null;
+  message: string;
+  detail: string | null;
+  appVersion: string | null;
+  buildNumber: string | null;
+  osVersion: string | null;
+  deviceModel: string | null;
+  email: string | null;
+  userId: string | null;
+  ipAddress: string | null;
+  createdAt: string;
+}
+
+export interface SignInErrorSummary {
+  since: string;
+  top: { provider: string; platform: string; stage: string; code: string | null; count: number; lastAt: string }[];
+}

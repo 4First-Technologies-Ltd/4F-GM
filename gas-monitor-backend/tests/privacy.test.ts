@@ -20,7 +20,9 @@ const db = vi.hoisted(() => {
     campaignRecipient: model(),
     pushToken: model(),
     refreshToken: model(),
-    orderMessage: model()
+    orderMessage: model(),
+    userActivityLog: model(),
+    signInError: model()
   };
 });
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
@@ -81,7 +83,10 @@ describe('retention', () => {
     expect(db.appEvent.deleteMany).toHaveBeenCalledWith({ where: { occurredAt: { lt: cutoff(NOW, 395) } } });
     expect(db.refreshToken.deleteMany).toHaveBeenCalledWith({ where: { expiresAt: { lt: NOW } } });
     expect(db.order.updateMany).not.toHaveBeenCalled();
-    expect(r).toMatchObject({ notifications: 2, appEvents: 2, otpCodes: 1, orderAddresses: 0 });
+    expect(r).toMatchObject({ notifications: 2, appEvents: 2, otpCodes: 1, orderAddresses: 0, userActivity: 2, signInErrors: 2 });
+    // Who-did-what is kept two years; failed sign-ins 90 days.
+    expect(db.userActivityLog.deleteMany).toHaveBeenCalledWith({ where: { createdAt: { lt: cutoff(NOW, 730) } } });
+    expect(db.signInError.deleteMany).toHaveBeenCalledWith({ where: { createdAt: { lt: cutoff(NOW, 90) } } });
   });
 
   it('blanks addresses on finished orders only when switched on', async () => {

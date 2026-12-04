@@ -50,8 +50,22 @@ export const auditModule: ResourceConfig<AuditRow> = {
 
   columns: [
     {
+      key: 'actor',
+      header: 'Who',
+      accessor: (a) => a.actorName,
+      priority: 1,
+      render: (a) => (
+        <>
+          <strong>{a.actorName}</strong>
+          <span className="adm-td-sub">
+            {humaniseEnum(a.actorRole)} · {a.actorId === 'root' ? 'shared login, no named admin' : a.actorEmail}
+          </span>
+        </>
+      )
+    },
+    {
       key: 'summary',
-      header: 'Event',
+      header: 'What they did',
       accessor: (a) => a.summary,
       priority: 1,
       render: (a) => (
@@ -61,19 +75,6 @@ export const auditModule: ResourceConfig<AuditRow> = {
         </>
       )
     },
-    {
-      key: 'actor',
-      header: 'Actor',
-      accessor: (a) => a.actorName,
-      priority: 1,
-      render: (a) => (
-        <>
-          {a.actorName}
-          <span className="adm-td-sub">{a.actorEmail}</span>
-        </>
-      )
-    },
-    { key: 'actorRole', header: 'Role', accessor: (a) => a.actorRole, type: 'status', priority: 3 },
     { key: 'resource', header: 'Resource', accessor: (a) => humaniseEnum(a.resource), priority: 3 },
     {
       key: 'createdAt',

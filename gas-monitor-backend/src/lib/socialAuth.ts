@@ -33,7 +33,16 @@ export interface SocialIdentity {
   audience: string;
 }
 
-export class SocialAuthError extends Error {}
+/**
+ * `message` is safe to show; `detail` is the real reason for the admin Sign-in errors page
+ * (wrong audience, expired, unknown key). Neither ever contains the token itself.
+ */
+export class SocialAuthError extends Error {
+  constructor(message: string, public detail?: string) {
+    super(message);
+    this.name = 'SocialAuthError';
+  }
+}
 
 const csv = (v?: string) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 export const googleClientIds = () => csv(process.env.GOOGLE_CLIENT_IDS);
@@ -96,7 +105,7 @@ export async function verifyIdentityToken(
   const kid = decoded && typeof decoded === 'object' ? decoded.header.kid : undefined;
   if (!kid) throw new SocialAuthError('Malformed token.');
   const key = await (opts.resolveKey ?? defaultResolver)(provider, kid);
-  if (!key) throw new SocialAuthError('Unknown signing key.');
+  if (!key) throw new SocialAuthError('Unknown signing key.', `No ${provider} signing key with kid=${kid}`);
 
   let claims: jwt.JwtPayload;
   try {
@@ -105,8 +114,14 @@ export async function verifyIdentityToken(
       issuer: [...PROVIDERS[provider].issuers] as [string, ...string[]],
       audience: audiences as [string, ...string[]]
     }) as jwt.JwtPayload;
-  } catch {
-    throw new SocialAuthError('Invalid or expired token.');
+  } catch (err) {
+    // Say why, and what the token claimed, so a wrong client id is obvious to an admin.
+    const p = (decoded && typeof decoded === 'object' ? decoded.payload : {}) as jwt.JwtPayload;
+    const exp = typeof p.exp === 'number' ? new Date(p.exp * 1000).toISOString() : '?';
+    throw new SocialAuthError(
+      'Invalid or expired token.',
+      `${(err as Error).message}. Token aud=${JSON.stringify(p.aud)} iss=${p.iss ?? '?'} exp=${exp}; accepted aud=${audiences.join(',')}`
+    );
   }
   if (!claims.sub) throw new SocialAuthError('Token has no subject.');
 

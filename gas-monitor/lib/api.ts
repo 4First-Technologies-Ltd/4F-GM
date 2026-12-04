@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import { getAccessToken, getRefreshToken, saveSession, saveTokens, clearSession } from './storage';
 import { LEGAL_VERSION } from './legal';
 import { consentChoices } from './legal-consent';
@@ -7,6 +8,9 @@ import { consentChoices } from './legal-consent';
 // The API lives in the standalone gas-monitor-backend service (Express + Prisma),
 // run via `npm run dev` there (port 9000). Android emulator routes "localhost" to
 // the emulator itself — use 10.0.2.2 to reach the host machine.
+
+/** Sent with Google/Apple sign-in so a refused token shows the platform and version in admin. */
+const signInClient = () => ({ platform: Platform.OS, appVersion: Constants.expoConfig?.version });
 
 export const API_BASE_URL = __DEV__
   ? Platform.OS === 'android'
@@ -602,7 +606,7 @@ export const authApi = {
   async signInWithGoogle(idToken: string, acceptedTerms = false): Promise<SocialSignInResult> {
     const data = await request<SocialSignInResult>('/api/auth/google', {
       method: 'POST',
-      body: JSON.stringify({ idToken, ...(acceptedTerms ? { acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices() } : {}) }),
+      body: JSON.stringify({ idToken, ...signInClient(), ...(acceptedTerms ? { acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices() } : {}) }),
     });
     await saveSession(data.accessToken, data.refreshToken, data.user);
     return data;
@@ -616,6 +620,7 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({
         identityToken: payload.identityToken,
+        ...signInClient(),
         ...(payload.authorizationCode ? { authorizationCode: payload.authorizationCode } : {}),
         ...(payload.fullName ? { fullName: payload.fullName } : {}),
         ...(acceptedTerms ? { acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices() } : {}),

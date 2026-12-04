@@ -175,6 +175,7 @@ export const NAVIGATION: NavSection[] = [
     items: [
       { label: 'Audit log', route: '/dashboard/audit', icon: IconScroll, permission: 'audit.read' },
       { label: 'Server logs', route: '/dashboard/server-logs', icon: IconTerminal, permission: 'logs.read' },
+      { label: 'Sign-in errors', route: '/dashboard/sign-in-errors', icon: IconUserCircle, permission: 'signInErrors.read' },
       { label: 'Security', route: '/dashboard/security', icon: IconShield, permission: 'security.read' },
       { label: 'Settings', route: '/dashboard/settings', icon: IconSettings, permission: 'settings.read' },
       { label: 'Admin users', route: '/dashboard/admin-users', icon: IconKey, permission: 'admins.read' }
