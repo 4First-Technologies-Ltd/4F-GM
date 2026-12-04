@@ -9,7 +9,9 @@ import { REFRESH_REUSE_GRACE_MS, verifyRefreshToken } from '../lib/jwt';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
 import { LEGAL_VERSION } from '../lib/legal';
-import { documentUploadLimiter, exportLimiter, phoneCodeLimiter, loginLimiter, otpSendLimiter, otpVerifyLimiter, registerLimiter, sha256 } from '../lib/security';
+import { documentUploadLimiter, exportLimiter, phoneCodeLimiter, loginLimiter, otpSendLimiter, otpVerifyLimiter, registerLimiter, sha256, signInErrorLimiter } from '../lib/security';
+import { clientReportSchema, recordSignInError } from '../lib/signInErrors';
+import { clientOf, writeUserActivity } from '../lib/userActivity';
 import {
   ALLOWED_IMAGE_TYPES,
   deleteImage,
@@ -431,6 +433,51 @@ router.get('/social/config', (_req, res) => {
   res.json({ google: providerEnabled('google'), apple: providerEnabled('apple') });
 });
 
+/**
+ * The app or website could not get a token from Google/Apple: it reports the real
+ * error here so admins see it (lib/signInErrors.ts). Public, small and rate-limited.
+ */
+router.post(
+  '/social/error',
+  signInErrorLimiter,
+  asyncHandler(async (req, res) => {
+    const parsed = clientReportSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid report' });
+    await recordSignInError({ ...parsed.data, stage: 'device', ipAddress: req.ip ?? null });
+    return res.status(204).end();
+  })
+);
+
+/** Which platform sent a sign-in token: from the client's report if any, else its user agent. */
+function platformOf(req: import('express').Request): string {
+  const sent = typeof req.body?.platform === 'string' ? req.body.platform : '';
+  if (['android', 'ios', 'web'].includes(sent)) return sent;
+  const ua = req.get('user-agent') ?? '';
+  if (/okhttp|android/i.test(ua) && !/mozilla/i.test(ua)) return 'android';
+  if (/cfnetwork|darwin/i.test(ua)) return 'ios';
+  return clientOf(req) === 'web' ? 'web' : 'unknown';
+}
+
+/** A token we received and refused, with the reason the person never sees. */
+function serverRefusal(
+  req: import('express').Request,
+  provider: SocialProvider,
+  e: { code: string; message: string; detail?: string | null; email?: string | null; userId?: string | null }
+) {
+  void recordSignInError({
+    provider,
+    platform: platformOf(req),
+    stage: 'server',
+    code: e.code,
+    message: e.message,
+    detail: e.detail ?? null,
+    appVersion: typeof req.body?.appVersion === 'string' ? req.body.appVersion : null,
+    email: e.email ?? null,
+    userId: e.userId ?? null,
+    ipAddress: req.ip ?? null
+  });
+}
+
 const socialTerms = {
   acceptedTerms: z.boolean().optional(),
   legalVersion: z.string().max(40).optional(),
@@ -449,6 +496,7 @@ const appleSchema = z.object({
 
 async function socialSignIn(provider: SocialProvider, token: string, body: z.infer<typeof appleSchema> | z.infer<typeof googleSchema>, req: import('express').Request, res: import('express').Response) {
   if (!providerEnabled(provider)) {
+    serverRefusal(req, provider, { code: 'PROVIDER_DISABLED', message: `No ${provider.toUpperCase()}_CLIENT_IDS set on the server` });
     return res.status(503).json({ error: `${provider === 'google' ? 'Google' : 'Apple'} sign-in is not available right now.`, code: 'PROVIDER_DISABLED' });
   }
   let identity;
@@ -456,6 +504,7 @@ async function socialSignIn(provider: SocialProvider, token: string, body: z.inf
     identity = await verifyIdentityToken(provider, token);
   } catch (err) {
     if (err instanceof SocialAuthError) {
+      serverRefusal(req, provider, { code: 'INVALID_TOKEN', message: err.message, detail: err.detail });
       return res.status(401).json({ error: 'Sign-in could not be verified. Please try again.', code: 'INVALID_TOKEN' });
     }
     throw err;
@@ -473,6 +522,10 @@ async function socialSignIn(provider: SocialProvider, token: string, body: z.inf
     });
   } catch (err) {
     if (err instanceof SocialSignInError) {
+      // Asking a new person to accept the Terms is the normal flow, not a failure.
+      if (err.code !== 'TERMS_REQUIRED' && err.code !== 'TERMS_OUTDATED') {
+        serverRefusal(req, provider, { code: err.code, message: err.message, email: identity.email });
+      }
       return res.status(err.status).json({ error: err.message, code: err.code, ...(err.code === 'TERMS_REQUIRED' || err.code === 'TERMS_OUTDATED' ? { legalVersion: LEGAL_VERSION } : {}) });
     }
     throw err;
@@ -501,7 +554,10 @@ router.post(
   loginLimiter,
   asyncHandler(async (req, res) => {
     const parsed = googleSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Google sign-in failed. Please try again.' });
+    if (!parsed.success) {
+      serverRefusal(req, 'google', { code: 'BAD_REQUEST', message: parsed.error.issues[0]?.message ?? 'Invalid request' });
+      return res.status(400).json({ error: 'Google sign-in failed. Please try again.' });
+    }
     return socialSignIn('google', parsed.data.idToken, parsed.data, req, res);
   })
 );
@@ -511,7 +567,10 @@ router.post(
   loginLimiter,
   asyncHandler(async (req, res) => {
     const parsed = appleSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Apple sign-in failed. Please try again.' });
+    if (!parsed.success) {
+      serverRefusal(req, 'apple', { code: 'BAD_REQUEST', message: parsed.error.issues[0]?.message ?? 'Invalid request' });
+      return res.status(400).json({ error: 'Apple sign-in failed. Please try again.' });
+    }
     return socialSignIn('apple', parsed.data.identityToken, parsed.data, req, res);
   })
 );
@@ -866,12 +925,18 @@ router.delete(
     if (!user) return res.status(404).json({ error: 'User not found' });
     if (!hasProof(result.data)) return res.status(400).json({ error: proofHint(user), code: 'REAUTH_REQUIRED' });
 
+    // Recorded the way erasure leaves every other entry of theirs: without the name or email.
+    const who = { name: 'Deleted user', email: `deleted-${user.id}@deleted.invalid`, role: user.lastActiveRole ?? user.role };
     try {
       await eraseAccount(user, result.data);
     } catch (err) {
       if (err instanceof DeletionBlocked) return res.status(err.status).json({ error: err.message, code: err.code });
       throw err;
     }
+    await writeUserActivity(
+      { userId: user.id, action: 'ACCOUNT_DELETED', resource: 'account', resourceId: user.id, summary: 'Deleted their account', client: clientOf(req), ipAddress: req.ip ?? null },
+      who
+    );
 
     return res.json({ message: 'Your account has been deleted.' });
   })

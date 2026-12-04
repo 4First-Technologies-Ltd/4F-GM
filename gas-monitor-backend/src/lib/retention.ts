@@ -28,6 +28,10 @@ export interface RetentionWindows {
   pushTokenDays: number;
   /** 0 = off. When on, delivery addresses on finished orders older than this are blanked. */
   orderAddressDays: number;
+  /** Who-did-what entries for customers, vendors and riders (lib/userActivity.ts). */
+  userActivityDays: number;
+  /** Failed Google/Apple sign-ins (lib/signInErrors.ts): only useful while fixing a problem. */
+  signInErrorDays: number;
 }
 
 export function retentionWindows(env: NodeJS.ProcessEnv = process.env): RetentionWindows {
@@ -40,7 +44,10 @@ export function retentionWindows(env: NodeJS.ProcessEnv = process.env): Retentio
     campaignRecipientDays: read('CAMPAIGN_RECIPIENT_RETENTION_DAYS', 365, 90, env),
     // A phone that has not checked in for this long is gone; its token is useless.
     pushTokenDays: read('PUSH_TOKEN_RETENTION_DAYS', 270, 60, env),
-    orderAddressDays: Number.isNaN(addr) || addr < 365 ? 0 : addr
+    orderAddressDays: Number.isNaN(addr) || addr < 365 ? 0 : addr,
+    // Two years: long enough to settle a dispute about an order or a payout.
+    userActivityDays: read('USER_ACTIVITY_RETENTION_DAYS', 730, 365, env),
+    signInErrorDays: read('SIGN_IN_ERROR_RETENTION_DAYS', 90, 30, env)
   };
 }
 
@@ -58,6 +65,8 @@ export interface RetentionResult {
   otpCodes: number;
   riderPositions: number;
   orderAddresses: number;
+  userActivity: number;
+  signInErrors: number;
 }
 
 export async function runRetentionSweep(now = new Date(), w = retentionWindows()): Promise<RetentionResult> {
@@ -99,7 +108,10 @@ export async function runRetentionSweep(now = new Date(), w = retentionWindows()
     ).count;
   }
 
-  return { chatMessages, notifications, appEvents, campaignRecipients, pushTokens, refreshTokens, otpCodes, riderPositions, orderAddresses };
+  const userActivity = (await prisma.userActivityLog.deleteMany({ where: { createdAt: { lt: cutoff(now, w.userActivityDays) } } })).count;
+  const signInErrors = (await prisma.signInError.deleteMany({ where: { createdAt: { lt: cutoff(now, w.signInErrorDays) } } })).count;
+
+  return { chatMessages, notifications, appEvents, campaignRecipients, pushTokens, refreshTokens, otpCodes, riderPositions, orderAddresses, userActivity, signInErrors };
 }
 
 // ── Unused uploads in R2 ─────────────────────────────────────────────────────

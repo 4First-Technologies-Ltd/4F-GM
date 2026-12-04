@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
-import type { ApiUser, ReauthProof } from './api';
+import Constants from 'expo-constants';
+import * as Device from 'expo-device';
+import { API_BASE_URL, type ApiUser, type ReauthProof } from './api';
 
 /**
  * Getting an ID token from Google or Apple on the phone. The backend verifies it
@@ -39,6 +41,32 @@ function loadApple(): AppleModule | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Sends the real Google/Apple error to the admin "Sign-in errors" page. The person
+ * still sees a short message. Fire and forget: reporting never blocks or throws,
+ * and never sends a token.
+ */
+function reportSignInError(provider: 'google' | 'apple', err: unknown) {
+  const e = (err ?? {}) as { code?: unknown; message?: unknown; userInfo?: unknown };
+  const code = e.code != null ? String(e.code) : null;
+  const message = typeof e.message === 'string' && e.message ? e.message : String(err);
+  const detail = e.userInfo ? JSON.stringify(e.userInfo).slice(0, 2000) : null;
+  fetch(`${API_BASE_URL}/api/auth/social/error`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      provider,
+      platform: Platform.OS === 'ios' ? 'ios' : 'android',
+      code: code?.slice(0, 80) ?? null,
+      message: message.slice(0, 500),
+      detail,
+      appVersion: Constants.expoConfig?.version ?? null,
+      osVersion: Device.osVersion ? `${Platform.OS} ${Device.osVersion}`.slice(0, 40) : null,
+      deviceModel: Device.modelName?.slice(0, 80) ?? null,
+    }),
+  }).catch(() => {});
 }
 
 let googleConfigured = false;
@@ -82,9 +110,12 @@ export async function getGoogleIdToken(): Promise<string> {
     if (err instanceof SignInCancelled) throw err;
     if (isErrorWithCode(err)) {
       if (err.code === statusCodes.SIGN_IN_CANCELLED || err.code === statusCodes.IN_PROGRESS) throw new SignInCancelled();
+      reportSignInError('google', err);
       if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
         throw new Error('Google Play services is not available on this phone.');
       }
+    } else {
+      reportSignInError('google', err);
     }
     throw new Error('Google sign-in failed. Please try again.');
   }
@@ -109,6 +140,7 @@ export async function getAppleCredential(): Promise<AppleCredential> {
     return { identityToken: cred.identityToken, authorizationCode: cred.authorizationCode, fullName: fullName || null };
   } catch (err: any) {
     if (err?.code === 'ERR_REQUEST_CANCELED' || err?.code === 'ERR_CANCELED') throw new SignInCancelled();
+    reportSignInError('apple', err);
     throw err instanceof Error && err.message.includes('Apple') ? err : new Error('Sign in with Apple failed. Please try again.');
   }
 }

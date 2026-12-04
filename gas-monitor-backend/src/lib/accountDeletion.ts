@@ -132,6 +132,12 @@ async function anonymise(user: User): Promise<void> {
     prisma.review.updateMany({ where: { consumerId: user.id }, data: { comment: null } }),
     prisma.productReview.updateMany({ where: { consumerId: user.id }, data: { comment: null } }),
     prisma.listingAlert.deleteMany({ where: { userId: user.id } }),
+    // The activity trail stays (what was done, and to which order) but no longer names the person.
+    prisma.userActivityLog.updateMany({
+      where: { userId: user.id },
+      data: { actorName: 'Deleted user', actorEmail: `deleted-${user.id}@deleted.invalid`, ipAddress: null }
+    }),
+    prisma.signInError.updateMany({ where: { OR: [{ userId: user.id }, { email }] }, data: { email: null, ipAddress: null } }),
     prisma.marketingSuppression.upsert({
       where: { email },
       create: { email, reason: 'account_deleted' },

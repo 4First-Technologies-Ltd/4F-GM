@@ -75,6 +75,9 @@ import adminSmoisRoutes from './routes/admin/smois';
 import adminSmoisInsightsRoutes from './routes/admin/smoisInsights';
 import adminSmoisCommunityRoutes from './routes/admin/smoisCommunity';
 import adminSmoisAiRoutes from './routes/admin/smoisAi';
+import adminUserActivityRoutes from './routes/admin/userActivity';
+import adminSignInErrorsRoutes from './routes/admin/signInErrors';
+import { userActivityMiddleware } from './lib/userActivity';
 
 const corsOrigins = (process.env.CORS_ORIGINS ?? '')
   .split(',')
@@ -112,6 +115,10 @@ export function createApp() {
   app.use(express.json());
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
+
+  // Records who did what (customers, vendors, managers, riders, companies) after a
+  // request succeeds. Must come before the routes it watches; see lib/userActivity.ts.
+  app.use(userActivityMiddleware);
 
   // Consumer / vendor API — paths unchanged from gas-monitor-web so the
   // mobile app only needs to repoint API_BASE_URL.
@@ -158,7 +165,9 @@ export function createApp() {
   app.use('/api/admin/auth', adminAuthRoutes);
   app.use('/api/admin/admin-users', adminAdminUsersRoutes);
   app.use('/api/admin/analytics', adminAnalyticsRoutes);
+  app.use('/api/admin/audit/users', adminUserActivityRoutes);
   app.use('/api/admin/audit', adminAuditRoutes);
+  app.use('/api/admin/sign-in-errors', adminSignInErrorsRoutes);
   app.use('/api/admin/briefing', adminBriefingRoutes);
   app.use('/api/admin/logs', adminLogsRoutes);
   app.use('/api/admin/waitlist', adminWaitlistRoutes);

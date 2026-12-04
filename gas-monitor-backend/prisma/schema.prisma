@@ -2751,30 +2751,30 @@ enum ServiceRequestStatus {
 /// A service a business offers (installation, repairs...). Only the call-out fee is paid in the
 /// app; the work itself is priced and paid on site. Never deleted once requested: deactivate.
 model ServiceListing {
-  id          String           @id @default(uuid())
-  vendorId    String
-  vendor      VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  id            String           @id @default(uuid())
+  vendorId      String
+  vendor        VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   /// Where the provider sets out from; null = the business's own location.
-  branchId    String?
-  branch      Branch?          @relation(fields: [branchId], references: [id])
-  category    ServiceCategory
-  title       String
-  description String?
+  branchId      String?
+  branch        Branch?          @relation(fields: [branchId], references: [id])
+  category      ServiceCategory
+  title         String
+  description   String?
   /// Whole naira, paid in the app when the customer books.
-  calloutFee  Int
+  calloutFee    Int
   /// What the work usually costs, as the provider wants it shown ("From ₦5,000", "Quote on visit").
-  pricingNote String?
+  pricingNote   String?
   /// Cities or areas covered (shown and searched).
-  areas       String[]         @default([])
+  areas         String[]         @default([])
   /// How far the provider travels from the branch, km. Null = no stated limit.
-  radiusKm    Float?
-  imageKey    String?
-  isActive    Boolean          @default(true)
+  radiusKm      Float?
+  imageKey      String?
+  isActive      Boolean          @default(true)
   /// Featured by an admin until this time (lib/featured.ts).
   featuredUntil DateTime?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  requests    ServiceRequest[]
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  requests      ServiceRequest[]
 
   @@index([vendorId])
   @@index([category, isActive])
@@ -2831,21 +2831,21 @@ enum BannerPlacement {
 /// A promotional banner set by admins (admin Marketing → Banners, routes/admin/merchandising.ts).
 /// Shown while active and inside its dates, in `sortOrder`. The image is in the public bucket.
 model MarketplaceBanner {
-  id        String          @id @default(uuid())
-  placement BannerPlacement @default(MARKETPLACE)
-  title     String
-  body      String?
-  imageKey  String?
+  id            String          @id @default(uuid())
+  placement     BannerPlacement @default(MARKETPLACE)
+  title         String
+  body          String?
+  imageKey      String?
   /// Same-site path ("/marketplace?cat=accessories") or https URL.
-  linkUrl   String?
-  linkLabel String?
-  startsAt  DateTime?
-  endsAt    DateTime?
-  isActive  Boolean         @default(true)
-  sortOrder Int             @default(0)
+  linkUrl       String?
+  linkLabel     String?
+  startsAt      DateTime?
+  endsAt        DateTime?
+  isActive      Boolean         @default(true)
+  sortOrder     Int             @default(0)
   createdByName String?
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
   @@index([placement, isActive])
   @@map("marketplace_banners")
@@ -3024,4 +3024,58 @@ model CrmAutomation {
   campaigns     Campaign[]
 
   @@map("crm_automations")
+}
+
+/// What customers, vendors, riders, companies and branch managers did (lib/userActivity.ts).
+/// Append-only, like audit_logs (which records admins). The person is a snapshot, not a
+/// foreign key, so the entry survives account erasure (which blanks name and email here).
+model UserActivityLog {
+  id         String   @id @default(uuid())
+  userId     String
+  actorName  String
+  actorEmail String
+  /// The capacity they acted in (a vendor accepting an order, a rider taking a job).
+  actorRole  Role
+  /// SIGNED_IN, ORDER_ACCEPTED, LISTING_UPDATED, … (USER_ACTIONS in lib/userActivity.ts).
+  action     String
+  resource   String
+  resourceId String?
+  summary    String
+  metadata   Json?
+  /// 'app' | 'web' | null when it cannot be told.
+  client     String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@index([resource, resourceId])
+  @@map("user_activity_logs")
+}
+
+/// A failed Google or Apple sign-in, with the provider's real error (lib/signInErrors.ts).
+/// Users only see a short message; admins see this. Never holds a token or password.
+model SignInError {
+  id          String   @id @default(uuid())
+  provider    String
+  platform    String
+  /// 'device' = the phone or browser could not get a token; 'server' = we refused the token.
+  stage       String
+  code        String?
+  message     String
+  detail      String?
+  appVersion  String?
+  buildNumber String?
+  osVersion   String?
+  deviceModel String?
+  /// Only when the server knows who it was (a verified token that was then refused).
+  email       String?
+  userId      String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([provider, platform, createdAt])
+  @@map("sign_in_errors")
 }
