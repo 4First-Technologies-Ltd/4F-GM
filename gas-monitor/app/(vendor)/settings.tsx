@@ -12,6 +12,7 @@ import { getSavedUser } from '@/lib/storage';
 import { useDrawer } from './_layout';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { SafetyLink } from '@/components/safety-link';
 import { MyRating } from '@/components/my-rating';
 import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
@@ -368,6 +369,7 @@ export default function VendorSettingsScreen() {
 
         <SwitchRoleLink />
         <MyRating role="vendor" />
+        <SafetyLink />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink businessAccount />

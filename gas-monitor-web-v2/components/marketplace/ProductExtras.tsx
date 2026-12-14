@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth-context';
 import { alertsApi, type ListingAlertKind } from '@/lib/api';
 import { fetchProductReviews, fetchVendorListings } from '@/lib/marketplace';
 import { recordView } from '@/lib/recently-viewed';
+import { track } from '@/lib/analytics';
 import { formatNaira } from '@/lib/format';
 import type { Listing } from '@/lib/catalog';
 
@@ -17,6 +18,7 @@ const priceLabel = (l: Listing) =>
 export function RecordView({ listing }: { listing: Listing }) {
   useEffect(() => {
     recordView({ id: listing.id, title: listing.title, vendor: listing.vendor, image: listing.image, priceLabel: priceLabel(listing) });
+    track(listing.kind === 'ACCESSORY' ? 'accessory_viewed' : 'supplier_viewed', { listingId: listing.id, vendorId: listing.vendorId ?? null });
   }, [listing]);
   return null;
 }

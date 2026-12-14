@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, StyleSheet, Modal, TextInput, KeyboardAvoidingView, Alert, ActivityIndicator, Platform,
+  Text, TouchableOpacity, StyleSheet, TextInput, Alert, Platform,
 } from 'react-native';
 import { router } from 'expo-router';
-import { authApi, type ApiUser } from '@/lib/api';
+import { authApi, type ApiUser, type DeletionCheck } from '@/lib/api';
+import { DangerConfirm } from '@/components/danger-confirm';
+import { DELETION_STAYS, deletionEffects } from '@/lib/dangerText';
 import { getSavedUser } from '@/lib/storage';
 import { needsProviderReauth, providerReauth, SignInCancelled } from '@/lib/socialAuth';
 
@@ -17,19 +19,27 @@ const C = {
 };
 
 /**
- * "Delete my account" for every role: a quiet link that opens a password
- * confirmation sheet. The backend decides whether the account can be closed
+ * "Delete my account" for every role: a quiet link that opens a warning sheet
+ * listing what would go (from GET /api/auth/me/deletion-check), then asks for the
+ * word DELETE, "I understand" and the password. The backend decides whether the account can be closed
  * (open orders, unpaid earnings, deliveries in progress all block it) and its
  * message is shown as-is.
  */
-export function DeleteAccountLink({ businessAccount = false }: { businessAccount?: boolean }) {
+export function DeleteAccountLink({ businessAccount: _businessAccount = false }: { businessAccount?: boolean }) {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // What deleting would remove, and anything stopping it now (read before asking for the password).
+  const [check, setCheck] = useState<DeletionCheck | null>(null);
   // An account made with Google or Apple has no password: it confirms by signing in again.
   const [user, setUser] = useState<ApiUser | null>(null);
   useEffect(() => {
-    if (open) getSavedUser<ApiUser>().then(setUser).catch(() => {});
+    if (!open) return;
+    getSavedUser<ApiUser>().then(setUser).catch(() => {});
+    setCheck(null);
+    setError(null);
+    authApi.deletionCheck().then(setCheck).catch((err) => setError(err?.message ?? 'Could not check your account. Try again.'));
   }, [open]);
   const viaProvider = needsProviderReauth(user);
   const providerName = user?.signInMethods?.apple && Platform.OS === 'ios' ? 'Apple' : 'Google';
@@ -37,6 +47,7 @@ export function DeleteAccountLink({ businessAccount = false }: { businessAccount
   async function confirm() {
     if (!viaProvider && !password) return;
     setBusy(true);
+    setError(null);
     try {
       const proof = viaProvider && user ? await providerReauth(user) : { password };
       await authApi.deleteAccount(proof);
@@ -45,7 +56,7 @@ export function DeleteAccountLink({ businessAccount = false }: { businessAccount
       router.replace('/sign-in');
     } catch (err: any) {
       if (err instanceof SignInCancelled) return;
-      Alert.alert('Could not delete account', err?.message ?? 'Please try again.');
+      setError(err?.message ?? 'Could not delete your account. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -54,51 +65,44 @@ export function DeleteAccountLink({ businessAccount = false }: { businessAccount
   return (
     <>
       <TouchableOpacity style={s.link} activeOpacity={0.7} onPress={() => { setPassword(''); setOpen(true); }}>
-        <Text style={s.linkText}>Delete my account</Text>
+        <Text style={s.linkText}>Delete my account…</Text>
       </TouchableOpacity>
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-        <KeyboardAvoidingView behavior="padding" style={s.overlay}>
-          <View style={s.sheet}>
-            <View style={s.handle} />
-            <Text style={s.title}>Delete account</Text>
-            <Text style={s.warn}>
-              {businessAccount
-                ? 'This removes your personal details, documents, bank details, photos and sessions, and takes your listings off the marketplace. Past orders and payout records are kept as anonymous financial records. This cannot be undone.'
-                : 'This removes your personal details, saved addresses and sessions. Past orders are kept as anonymous financial records. This cannot be undone.'}
-            </Text>
-            {viaProvider ? (
-              <Text style={s.label}>You signed up with {providerName}. Tap Delete, then sign in with {providerName} to confirm.</Text>
-            ) : (
-              <>
-                <Text style={s.label}>Enter your password to confirm</Text>
-                <TextInput
-                  style={s.input}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry
-                  autoCapitalize="none"
-                  placeholder="Password"
-                  placeholderTextColor={C.muted + '99'}
-                />
-              </>
-            )}
-            <View style={s.actions}>
-              <TouchableOpacity style={s.cancel} onPress={() => setOpen(false)} activeOpacity={0.7}>
-                <Text style={s.cancelText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[s.delete, ((!viaProvider && !password) || busy) && { opacity: 0.5 }]}
-                onPress={confirm}
-                disabled={(!viaProvider && !password) || busy}
-                activeOpacity={0.85}
-              >
-                {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.deleteText}>Delete</Text>}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <DangerConfirm
+        visible={open}
+        onClose={() => setOpen(false)}
+        title="Delete your account?"
+        intro="This is permanent. 4FG support cannot bring the account back afterwards."
+        loading={!check && !error}
+        blocker={check?.blocker?.message ?? null}
+        happens={check ? deletionEffects(check) : []}
+        stays={DELETION_STAYS}
+        confirmWord="DELETE"
+        acknowledge="I understand this account and everything listed above will be gone for good."
+        confirmLabel={viaProvider ? `Sign in with ${providerName} & delete` : 'Delete my account'}
+        busy={busy}
+        error={error}
+        onConfirm={confirm}
+        extraReady={viaProvider || !!password}
+        extra={() =>
+          viaProvider ? (
+            <Text style={s.label}>Last step: you will sign in with {providerName} to prove it is you, and the account is deleted straight after.</Text>
+          ) : (
+            <>
+              <Text style={s.label}>Your password</Text>
+              <TextInput
+                style={s.input}
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoCapitalize="none"
+                placeholder="Password"
+                placeholderTextColor={C.muted + '99'}
+              />
+            </>
+          )
+        }
+      />
     </>
   );
 }

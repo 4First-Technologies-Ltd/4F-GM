@@ -94,6 +94,18 @@ export const ROLE_GRANTS: Record<AdminRole, string[]> = {
     // Cancelling a service booking (refund ticket when paid): backend routes/admin/services.ts.
     'services.manage',
     'briefing.generate',
+    // Data intelligence: starting an event collection (backend routes/admin/dataIntel.ts, requireOperations).
+    // data.export (CSV of KPIs and the dictionary) is not granted here: SUPER_ADMIN only.
+    'data.manage',
+    // Data framework phase 2 registers (backend requireOperations): safety incidents, the cylinder
+    // register, monitor installations/calibrations/factory details.
+    'safety.manage',
+    'cylinders.manage',
+    'devices.manage',
+    // Market intelligence (data framework phase 3): datasets, figures, models, opportunities, marketing spend.
+    'market.manage',
+    // Forecasts (phase 4): running them on demand (backend requireOperations).
+    'forecasts.run',
     'crm.note',
     'payouts.manage',
     // payouts.markPaid is not granted here: settling outside Paystack stays SUPER_ADMIN.

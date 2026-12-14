@@ -8,6 +8,7 @@ import { sendExpoPush } from './expoPush';
 import { createTicket } from './tickets';
 import { sendDeliveryPinEmail } from './email';
 import { ASSIGNABLE_RIDER } from './fleet';
+import { closeOffersOnCancel, lockForAdmin, startNegotiation } from './deliveryNegotiation';
 
 /**
  * Order lifecycle for the rider job pool.
@@ -80,14 +81,24 @@ export async function notifyUsers(userIds: string[], title: string, body: string
   }
 }
 
-/** The vendor owner and the active managers of the order's branch. */
+/**
+ * The vendor owner and the active staff who handle orders (can see or accept them) on the
+ * order's branch, or on every branch.
+ */
 export async function vendorPeople(order: { vendorId: string | null; branchId: string | null }): Promise<string[]> {
   if (!order.vendorId) return [];
   const [vendor, staff] = await Promise.all([
     prisma.vendorProfile.findUnique({ where: { id: order.vendorId }, select: { userId: true } }),
-    order.branchId
-      ? prisma.branchStaff.findMany({ where: { branchId: order.branchId, status: 'ACTIVE', userId: { not: null } }, select: { userId: true } })
-      : Promise.resolve([])
+    prisma.vendorStaff.findMany({
+      where: {
+        vendorId: order.vendorId,
+        status: 'ACTIVE',
+        userId: { not: null },
+        role: { permissions: { hasSome: ['orders.view', 'orders.respond'] } },
+        OR: [{ allBranches: true }, ...(order.branchId ? [{ branches: { some: { branchId: order.branchId } } }] : [])]
+      },
+      select: { userId: true }
+    })
   ]);
   return [vendor?.userId, ...staff.map((s) => s.userId)].filter((x): x is string => !!x);
 }
@@ -208,6 +219,8 @@ export async function acceptOrder(orderId: string, scope: Prisma.OrderWhereInput
   });
   if (count === 0) return explainMiss(orderId, scope, 'accepted');
 
+  // Negotiated orders open for rider offers (lib/deliveryNegotiation.ts); FIXED ones are untouched.
+  await startNegotiation(orderId);
   const order = (await prisma.order.findUnique({ where: { id: orderId } }))!;
   await notifyUsers(
     [order.consumerId],
@@ -259,6 +272,9 @@ export async function assignRiderAsAdmin(
     data: riderId ? { riderId, assignedAt: now } : { riderId: null, assignedAt: null, poolEnteredAt: now }
   });
   if (count === 0) return { ok: false, status: 409, error: 'This order just changed. Refresh and try again', code: 'STALE' };
+  // Open bidding: an admin's rider ends the negotiation at the fare paid; taking the rider off reopens it.
+  if (riderId) await lockForAdmin(orderId, riderId);
+  else await startNegotiation(orderId, 'RELEASED');
 
   const ref = shortId(orderId);
   if (order.riderId && order.riderId !== riderId) {
@@ -280,7 +296,7 @@ export async function assignRiderAsAdmin(
 export async function cancelPaidOrder(
   orderId: string,
   scope: Prisma.OrderWhereInput,
-  opts: { by: 'vendor' | 'branch manager' | 'admin' | 'system'; reason?: string; from?: OrderStatus[] }
+  opts: { by: 'vendor' | 'vendor staff' | 'branch manager' | 'admin' | 'system'; reason?: string; from?: OrderStatus[] }
 ): Promise<DispatchResult> {
   const from = opts.from ?? ['CONFIRMED', 'ACCEPTED'];
   const { count } = await prisma.order.updateMany({
@@ -297,6 +313,7 @@ export async function cancelPaidOrder(
   const reason = opts.reason?.trim().slice(0, 300);
   // Accessory stock taken on payment goes back on the shelf.
   restoreStockSafe(orderId);
+  const topUps = await closeOffersOnCancel(orderId);
   // A free delivery used on a refunded order goes back to the customer.
   if (order.freeDeliveryUsed) {
     await prisma.user.update({ where: { id: order.consumerId }, data: { freeDeliveryCredits: { increment: 1 } } }).catch(() => {});
@@ -313,6 +330,9 @@ export async function cancelPaidOrder(
         order.vendorSettledByGateway
           ? `The gateway already paid the vendor ₦${(order.vendorSplitAmount ?? 0).toLocaleString('en-NG')} at checkout: recover it from the vendor as part of the refund.`
           : 'The vendor has not been paid for this order.',
+        ...(topUps.length
+          ? [`The total includes delivery fare top-ups paid separately: ${topUps.map((t) => `₦${t.amount.toLocaleString('en-NG')} via ${t.paymentProvider} (ref ${t.reference})`).join('; ')}. Refund each on its own reference.`]
+          : []),
         'Refund the customer in full, then reply to them on this ticket and resolve it.'
       ].join('\n\n'),
       requesterName: order.consumer.name,

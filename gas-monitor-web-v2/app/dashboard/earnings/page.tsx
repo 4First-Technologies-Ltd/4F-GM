@@ -8,6 +8,8 @@ import { useAuth } from '@/lib/auth-context';
 import { bankApi, riderApi, RiderEarningsResponse } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
 import { VendorEarnings } from '@/components/vendor/VendorEarnings';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { NoAccess } from '@/components/staff/NoAccess';
 
 const STATUS_LABEL: Record<string, { text: string; className: string }> = {
   PAID: { text: 'Paid', className: 'bg-green-100/50 text-green-700' },
@@ -21,13 +23,19 @@ export default function EarningsPage() {
   const router = useRouter();
   const isRider = user?.role === 'RIDER';
   const isVendor = user?.role === 'VENDOR';
+  const isStaff = user?.role === 'BRANCH_MANAGER';
+  const staff = useVendorAccess();
 
-  // Earnings exist for riders (delivery pay) and vendors (order earnings) only.
+  // Earnings exist for riders (delivery pay), vendors (order earnings) and staff allowed to see them.
   useEffect(() => {
-    if (user && !isRider && !isVendor) router.replace('/dashboard');
-  }, [user, isRider, isVendor, router]);
+    if (user && !isRider && !isVendor && !isStaff) router.replace('/dashboard');
+  }, [user, isRider, isVendor, isStaff, router]);
 
   if (isVendor) return <VendorEarnings />;
+  if (isStaff) {
+    if (staff.loading) return null;
+    return staff.can('earnings.view') ? <VendorEarnings /> : <NoAccess what="earnings" />;
+  }
   if (!isRider) return null;
   return <EarningsContent />;
 }

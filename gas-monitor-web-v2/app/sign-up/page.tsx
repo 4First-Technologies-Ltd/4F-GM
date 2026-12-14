@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { Input } from '@/components/motion/input';
 import { LegalConsent } from '@/components/legal/LegalConsent';
+import { AboutYouFields } from '@/components/auth/AboutYouFields';
 import { consentChoices, setReferralCode } from '@/lib/consent-choices';
 import { useConsentChoices } from '@/lib/use-consent-choices';
 import { SocialSignIn } from '@/components/auth/SocialSignIn';
@@ -16,6 +17,8 @@ import { StateCityFields } from '@/components/vendor/StateCityFields';
 import { RiderDetailsFields } from '@/components/rider/RiderDetailsFields';
 import { CompanyDetailsFields } from '@/components/company/CompanyDetailsFields';
 import { BranchDraftFields } from '@/components/vendor/BranchDraftFields';
+import { LocationPicker } from '@/components/maps/LocationPicker';
+import type { LatLng } from '@/lib/api';
 import { BusinessTypePicker, SubscriptionPricingNote } from '@/components/vendor/BusinessTypePicker';
 import type { BusinessType } from '@/lib/api';
 import type { BranchInput } from '@/lib/api';
@@ -98,6 +101,8 @@ function SignUpForm() {
   const [phone, setPhone] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
+  // The main branch's point on the map (delivery fares and "nearest" start from it).
+  const [businessPoint, setBusinessPoint] = useState<LatLng | null>(null);
   const [rcNumber, setRcNumber] = useState('');
   const [businessTypes, setBusinessTypes] = useState<BusinessType[]>(['GAS']);
   const billedBySubscription = !businessTypes.includes('GAS');
@@ -187,6 +192,7 @@ function SignUpForm() {
             rcNumber: rcNumber.trim(),
             plan: DEFAULT_VENDOR_PLAN,
             businessTypes,
+            ...(businessPoint ? { lat: businessPoint.lat, lng: businessPoint.lng } : {}),
             ...(extraBranches.length ? { branches: extraBranches } : {})
           })
         );
@@ -361,6 +367,16 @@ function SignUpForm() {
                   disabled={submitting}
                 />
 
+                <LocationPicker
+                  label="Your shop on the map"
+                  value={businessPoint}
+                  onChange={setBusinessPoint}
+                  address={businessAddress}
+                  city={vendorCity}
+                  state={vendorState}
+                  disabled={submitting}
+                />
+
                 <Input
                   label="Phone number"
                   id="phone"
@@ -448,6 +464,8 @@ function SignUpForm() {
                 disabled={submitting}
               />
             )}
+
+            {role === 'CONSUMER' && <AboutYouFields disabled={submitting} />}
 
             {role === 'CONSUMER' && (
               <Input

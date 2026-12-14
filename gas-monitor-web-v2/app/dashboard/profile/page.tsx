@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, FormEvent } from 'react';
+import { AboutYouSection, HouseholdSection } from '@/components/profile/AboutYouSection';
 import { useAuth } from '@/lib/auth-context';
 import { VerifyPhone } from '@/components/dashboard/VerifyPhone';
 import { vendorApi, VendorProfile, ApiRequestError } from '@/lib/api';
@@ -279,7 +280,7 @@ export default function ProfilePage() {
                     : user.role === 'LOGISTICS_COMPANY'
                       ? 'Logistics company'
                       : user.role === 'BRANCH_MANAGER'
-                        ? 'Branch manager'
+                        ? 'Business staff'
                         : 'Consumer'}
               </dd>
             </div>
@@ -292,6 +293,14 @@ export default function ProfilePage() {
           </dl>
         </div>
       </div>
+
+      {/* Data framework §4: optional, what the customer tells us. */}
+      {user.role === 'CONSUMER' && (
+        <>
+          <AboutYouSection />
+          <HouseholdSection />
+        </>
+      )}
 
       {/* Business Profile Section (Vendors Only) */}
       {user.role === 'VENDOR' && (

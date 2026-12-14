@@ -1,55 +1,127 @@
 'use client';
 
-import { useCallback, useEffect, useState, FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
-import { vendorApi, Branch, GasListing, GasType } from '@/lib/api';
+import { vendorApi, Branch, GasListing } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
-import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { ImageUpload } from '@/components/vendor/ImageUpload';
 import { AlertCircle } from 'lucide-react';
 import { AccessoryForm } from '@/components/vendor/AccessoryForm';
 import { ACCESSORY_CATEGORY_LABEL } from '@/lib/catalog';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { NoAccess } from '@/components/staff/NoAccess';
+import { GasListingForm, GAS_TYPE_LABEL } from '@/components/vendor/GasListingForm';
 
-const GAS_TYPES: GasType[] = ['COOKING', 'MEDICAL', 'INDUSTRIAL', 'BULK', 'OTHER'];
-const GAS_TYPE_LABEL: Record<GasType, string> = {
-  COOKING: 'Cooking gas',
-  MEDICAL: 'Medical gas',
-  INDUSTRIAL: 'Industrial gas',
-  BULK: 'Bulk gas',
-  OTHER: 'Other'
-};
-const SIZE_OPTIONS = ['6kg', '12.5kg', '50kg'];
+/**
+ * Inline price change for one listing: per kg for gas, each for an accessory. Sends only
+ * the price, so staff with "Change prices" alone can use it (the server checks each field).
+ */
+function PriceEditor({
+  listing,
+  copies,
+  onSaved
+}: {
+  listing: GasListing;
+  /** The same product at other branches (copies), which "also apply" reaches. */
+  copies: number;
+  onSaved: (l: GasListing, copiesUpdated: boolean) => void;
+}) {
+  const isAccessory = listing.kind === 'ACCESSORY';
+  const current = isAccessory ? listing.price ?? 0 : listing.pricePerKg;
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(String(current));
+  const [everywhere, setEverywhere] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) {
+      setErr('Enter a price greater than zero.');
+      return;
+    }
+    setSaving(true);
+    setErr(null);
+    try {
+      const applyToCopies = copies > 0 && everywhere ? { applyToCopies: true } : {};
+      const updated = isAccessory
+        ? await vendorApi.updateAccessory(listing.id, { price: Math.round(n), ...applyToCopies })
+        : await vendorApi.updateListing(listing.id, { pricePerKg: n, ...applyToCopies });
+      onSaved(updated, !!applyToCopies.applyToCopies);
+      setOpen(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not change the price.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <Button type="button" variant="secondary" size="sm" onClick={() => { setValue(String(current)); setOpen(true); }}>
+        Change price
+      </Button>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <label className="sr-only" htmlFor={`price-${listing.id}`}>{isAccessory ? 'Price each (₦)' : 'Price per kg (₦)'}</label>
+      <input
+        id={`price-${listing.id}`}
+        type="number"
+        inputMode="decimal"
+        min={1}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        className="w-28 rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
+      />
+      <span className="text-xs text-muted-foreground">{isAccessory ? 'each' : 'per kg'}</span>
+      <Button type="button" size="sm" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+      <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+      {copies > 0 && (
+        <label className="flex w-full items-center gap-2 text-xs text-muted-foreground">
+          <input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />
+          Also change it at the other {copies === 1 ? 'branch' : `${copies} branches`} selling this product
+        </label>
+      )}
+      {err && <span className="w-full text-xs text-destructive" role="alert">{err}</span>}
+    </span>
+  );
+}
+
 
 export default function ListingsPage() {
   const { user } = useAuth();
   const [listings, setListings] = useState<GasListing[]>([]);
+  /** The same product at the business's other branches (loaded ones). */
+  const copiesOf = (l: GasListing | null) => (l?.copyGroupId ? listings.filter((x) => x.copyGroupId === l.copyGroupId && x.id !== l.id) : []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [gasType, setGasType] = useState<GasType>('COOKING');
-  const [customName, setCustomName] = useState('');
-  const [pricePerKg, setPricePerKg] = useState('');
-  const [sizes, setSizes] = useState<string[]>([]);
-  const [sellsLoose, setSellsLoose] = useState(false);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [branchId, setBranchId] = useState('');
   const [branchFilter, setBranchFilter] = useState('all');
-  const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  // Photo for the listing being created: the uploaded key (sent on save) and a preview.
-  const [imageKey, setImageKey] = useState<string | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Owner, or staff whose role allows it (vendor staff roles). The owner never waits on the access call.
+  const staff = useVendorAccess();
+  const isOwnerUser = user?.role === 'VENDOR';
+  const isStaff = user?.role === 'BRANCH_MANAGER';
+  const allow = (p: Parameters<typeof staff.can>[0]) => isOwnerUser || staff.can(p);
+  const canStock = allow('stock.update');
+  const canDetails = allow('products.edit');
+  const canPrice = allow('prices.edit');
+  // A new product, or the full accessory form, sends details and a price together.
+  const canAdd = canDetails && canPrice;
   // Gas or accessory. A business billed by subscription sells accessories/services, not gas.
-  const gasAllowed = user?.vendorBillingModel !== 'SUBSCRIPTION';
+  const billingModel = staff.access?.business.billingModel ?? user?.vendorBillingModel;
+  const gasAllowed = billingModel !== 'SUBSCRIPTION';
   const [addKind, setAddKind] = useState<'GAS' | 'ACCESSORY'>('GAS');
   const kind = gasAllowed ? addKind : 'ACCESSORY';
   const [editingId, setEditingId] = useState<string | null>(null);
 
-  const isVendor = user?.role === 'VENDOR';
+  const isVendor = isOwnerUser || (isStaff && (canStock || canDetails || canPrice));
 
   const loadListings = useCallback(async () => {
     setLoading(true);
@@ -69,47 +141,6 @@ export default function ListingsPage() {
   useEffect(() => {
     if (isVendor) loadListings();
   }, [isVendor, loadListings]);
-
-  function toggleSize(size: string) {
-    setSizes((current) => (current.includes(size) ? current.filter((s) => s !== size) : [...current, size]));
-  }
-
-  async function handleCreate(e: FormEvent) {
-    e.preventDefault();
-    setFormError(null);
-    const price = Number(pricePerKg);
-    if (!Number.isFinite(price) || price <= 0) {
-      setFormError('Enter a price per kg greater than zero.');
-      return;
-    }
-    if (sizes.length === 0 && !sellsLoose) {
-      setFormError('Select at least one cylinder size, or turn on loose gas.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const listing = await vendorApi.createListing({
-        ...(branchId ? { branchId } : {}),
-        gasType,
-        customName: customName.trim() || undefined,
-        pricePerKg: price,
-        cylinderSizes: sizes,
-        sellsLoose,
-        ...(imageKey ? { imageKey } : {})
-      });
-      setListings((current) => [listing, ...current]);
-      setCustomName('');
-      setPricePerKg('');
-      setSizes([]);
-      setSellsLoose(false);
-      setImageKey(null);
-      setImagePreview(null);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not create listing.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
 
   async function changePhoto(listing: GasListing, key: string) {
     setBusyId(listing.id);
@@ -151,21 +182,26 @@ export default function ListingsPage() {
     }
   }
 
-  if (!isVendor) return null;
+  if (isStaff && staff.loading) return null;
+  if (isStaff && !isVendor) return <NoAccess what="products" />;
+  if (!isVendor || !user) return null;
 
   // PENDING vendors can set up listings; the marketplace only shows approved vendors' listings.
-  const notApproved = user.vendorStatus === 'REJECTED';
+  const vendorStatus = staff.access?.business.status ?? user.vendorStatus;
+  const notApproved = vendorStatus === 'REJECTED';
+  const showForm = canAdd || !!editingId;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2 max-w-5xl">
+    <div className={`grid gap-6 max-w-5xl ${showForm ? 'lg:grid-cols-2' : ''}`}>
+      {showForm && (
       <div className="rounded-2xl bg-card border border-border p-6 md:p-8 h-fit">
-        <h2 className="text-xl font-semibold text-foreground mb-2">{editingId ? 'Edit accessory' : 'Add a listing'}</h2>
+        <h2 className="text-xl font-semibold text-foreground mb-2">{editingId ? (listings.find((l) => l.id === editingId)?.kind === 'ACCESSORY' ? 'Edit accessory' : 'Edit listing') : 'Add a listing'}</h2>
         {notApproved ? (
           <p className="text-sm text-muted-foreground">Your vendor application was not approved, so you cannot add listings. Contact support.</p>
         ) : (
           <>
             <p className="text-sm text-muted-foreground mb-6">
-              {user.vendorStatus === 'PENDING'
+              {vendorStatus === 'PENDING'
                 ? 'Customers will see these in the marketplace once your account is approved.'
                 : 'Consumers see these in the marketplace.'}
             </p>
@@ -192,162 +228,44 @@ export default function ListingsPage() {
                 ))}
               </div>
             )}
-            {kind === 'ACCESSORY' || editingId ? (
-              <AccessoryForm
-                key={editingId ?? 'new'}
-                branches={branches}
-                existing={editingId ? listings.find((l) => l.id === editingId) ?? null : null}
-                onCancel={editingId ? () => setEditingId(null) : undefined}
-                onSaved={(saved) => {
-                  setListings((all) => (all.some((l) => l.id === saved.id) ? all.map((l) => (l.id === saved.id ? saved : l)) : [saved, ...all]));
-                  setEditingId(null);
-                }}
-              />
-            ) : (
-            <form onSubmit={handleCreate} noValidate className="space-y-4">
-              {branches.length > 1 && (
-                <div>
-                  <label htmlFor="branchId" className="block text-sm font-medium text-foreground mb-2">
-                    Branch
-                  </label>
-                  <select
-                    id="branchId"
-                    value={branchId || branches.find((b) => b.isMain)?.id || ''}
-                    onChange={(e) => setBranchId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                        {b.isMain ? ' (main)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="gasType" className="block text-sm font-medium text-foreground mb-2">
-                  Gas type
-                </label>
-                <select
-                  id="gasType"
-                  value={gasType}
-                  onChange={(e) => setGasType(e.target.value as GasType)}
-                  className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50"
-                >
-                  {GAS_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {GAS_TYPE_LABEL[type]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <Input
-                label="Listing name (optional)"
-                id="customName"
-                type="text"
-                value={customName}
-                onChange={setCustomName}
-                error={false}
-                classNames={{ root: 'w-full' }}
-              />
-
-              <Input
-                label="Price per kg (₦)"
-                id="pricePerKg"
-                type="number"
-                min={1}
-                step="0.01"
-                value={pricePerKg}
-                onChange={setPricePerKg}
-                error={false}
-                required
-                classNames={{ root: 'w-full' }}
-              />
-
-              <div>
-                <span className="block text-sm font-medium text-foreground mb-2">Cylinder sizes</span>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Cylinder sizes">
-                  {SIZE_OPTIONS.map((size) => {
-                    const active = sizes.includes(size);
-                    return (
-                      <button
-                        key={size}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => toggleSize(size)}
-                        className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                          active
-                            ? 'bg-primary text-primary-foreground shadow-sm'
-                            : 'bg-muted text-muted-foreground hover:bg-muted/80'
-                        }`}
-                      >
-                        {size}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <label className="flex items-start gap-3 rounded-lg border border-border p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sellsLoose}
-                  onChange={(e) => setSellsLoose(e.target.checked)}
-                  className="mt-1 h-4 w-4"
+            {(() => {
+              const editing = editingId ? listings.find((l) => l.id === editingId) ?? null : null;
+              const done = (saved: GasListing[], copiesUpdated: boolean) => {
+                // A new product may come back as several copies; an edit "also applied" changed the others too.
+                if (copiesUpdated) void loadListings();
+                else setListings((all) => [...saved.filter((x) => !all.some((l) => l.id === x.id)), ...all.map((l) => saved.find((x) => x.id === l.id) ?? l)]);
+                setEditingId(null);
+              };
+              const isAccessory = editing ? editing.kind === 'ACCESSORY' : kind === 'ACCESSORY';
+              return isAccessory ? (
+                <AccessoryForm
+                  key={editingId ?? 'new'}
+                  branches={branches}
+                  existing={editing}
+                  onCancel={editing ? () => setEditingId(null) : undefined}
+                  copies={copiesOf(editing).length}
+                  onSaved={done}
                 />
-                <span>
-                  <span className="block text-sm font-medium text-foreground">I sell loose gas by kg or amount</span>
-                  <span className="block text-xs text-muted-foreground mt-1">
-                    Customers can buy any weight (e.g. 3.5 kg) or say how much money they have. Leave off if you only
-                    sell fixed cylinder sizes.
-                  </span>
-                </span>
-              </label>
-
-              <div>
-                <p className="block text-sm font-medium text-foreground mb-2">Product photo (optional)</p>
-                <div className="flex items-center gap-4">
-                  {imagePreview && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={imagePreview} alt="" className="h-16 w-20 rounded-lg object-cover" />
-                  )}
-                  <ImageUpload
-                    kind="listing"
-                    label={imagePreview ? 'Change photo' : 'Add photo'}
-                    disabled={submitting}
-                    onUploaded={({ key, previewUrl }) => {
-                      setImageKey(key);
-                      setImagePreview(previewUrl);
-                    }}
-                    onError={setFormError}
-                  />
-                </div>
-              </div>
-
-              {formError && (
-                <div
-                  className="p-3 rounded-lg bg-destructive/10 border border-destructive/30 text-sm text-destructive flex items-start gap-2"
-                  role="alert"
-                >
-                  <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                  <div>{formError}</div>
-                </div>
-              )}
-
-              <Button type="submit" variant="primary" size="sm" disabled={submitting}>
-                {submitting ? 'Adding…' : 'Add listing'}
-              </Button>
-            </form>
-            )}
+              ) : (
+                <GasListingForm
+                  key={editingId ?? 'new-gas'}
+                  branches={branches}
+                  existing={editing}
+                  copies={copiesOf(editing).length}
+                  canDetails={canDetails}
+                  canPrice={canPrice}
+                  onCancel={editing ? () => setEditingId(null) : undefined}
+                  onSaved={done}
+                />
+              );
+            })()}
           </>
         )}
       </div>
+      )}
 
       <div className="rounded-2xl bg-card border border-border p-6 md:p-8">
-        <h2 className="text-xl font-semibold text-foreground mb-6">Your listings</h2>
+        <h2 className="text-xl font-semibold text-foreground mb-6">{isStaff ? 'Products' : 'Your listings'}</h2>
 
         {branches.length > 1 && listings.length > 0 && (
           <div className="mb-4 flex gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Filter by branch">
@@ -414,11 +332,21 @@ export default function ListingsPage() {
                           {listing.cylinderSizes.length > 0 ? ` · ${listing.cylinderSizes.join(', ')}` : ''}
                           {listing.sellsLoose ? ' · sold loose by kg or amount' : ''}
                         </p>
+                        {(listing.unorderableSizes?.length ?? 0) > 0 && (
+                          <p className="text-xs text-amber-700">
+                            Customers cannot order {listing.unorderableSizes!.map((u) => `“${u}”`).join(', ')}. Edit to add it as a weight in kg.
+                          </p>
+                        )}
                       </>
                     )}
                     {branches.length > 1 && (
                       <p className="text-xs text-muted-foreground">
                         {branches.find((b) => b.id === listing.branchId)?.name}
+                        {copiesOf(listing).length > 0 &&
+                          ` · also at ${copiesOf(listing)
+                            .map((c) => branches.find((b) => b.id === c.branchId)?.name)
+                            .filter(Boolean)
+                            .join(', ')}`}
                       </p>
                     )}
                   </div>
@@ -431,11 +359,13 @@ export default function ListingsPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {listing.kind === 'ACCESSORY' && (
+                  {/* Accessories use the full form (details and price together); gas sends only what changed. */}
+                  {(listing.kind === 'ACCESSORY' ? canAdd : canDetails || canPrice) && (
                     <Button type="button" variant="secondary" size="sm" onClick={() => setEditingId(listing.id)}>
                       Edit
                     </Button>
                   )}
+                  {canStock && (
                   <Button
                     type="button"
                     variant="secondary"
@@ -445,6 +375,18 @@ export default function ListingsPage() {
                   >
                     {listing.inStock ? 'Mark out of stock' : 'Mark in stock'}
                   </Button>
+                  )}
+                  {canPrice && (
+                    <PriceEditor
+                      listing={listing}
+                      copies={copiesOf(listing).length}
+                      onSaved={(u, copiesUpdated) => {
+                        if (copiesUpdated) void loadListings();
+                        else setListings((current) => current.map((l) => (l.id === u.id ? u : l)));
+                      }}
+                    />
+                  )}
+                  {canDetails && (
                   <ImageUpload
                     kind="listing"
                     label={listing.imageUrl ? 'Change photo' : 'Add photo'}
@@ -452,7 +394,8 @@ export default function ListingsPage() {
                     onUploaded={({ key }) => changePhoto(listing, key)}
                     onError={setError}
                   />
-                  {confirmDeleteId === listing.id ? (
+                  )}
+                  {!isOwnerUser ? null : confirmDeleteId === listing.id ? (
                     <>
                       <Button
                         type="button"

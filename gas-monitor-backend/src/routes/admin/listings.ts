@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { withVendorSizes } from '../../lib/cylinderSizes';
 import { GasType, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { requireAdmin, requireOperations } from '../../middleware/requireAdmin';
@@ -60,7 +61,8 @@ router.get(
       prisma.gasListing.count({ where })
     ]);
 
-    return res.json(paginated(listings, total, query));
+    // Sizes as customers see them (lib/cylinderSizes.ts), plus what they cannot order.
+    return res.json(paginated(listings.map((l) => withVendorSizes(l)), total, query));
   })
 );
 
@@ -75,7 +77,7 @@ router.get(
     if (!listing) {
       return res.status(404).json({ error: 'Listing not found' });
     }
-    return res.json({ listing });
+    return res.json({ listing: withVendorSizes(listing) });
   })
 );
 

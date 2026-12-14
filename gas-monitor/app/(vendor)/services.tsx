@@ -13,6 +13,7 @@ import {
   type VendorServiceRequest,
 } from '@/lib/services';
 import { useDrawer } from './_layout';
+import { vendorApi, type Branch } from '@/lib/api';
 
 const C = { bg: '#EDF7ED', card: '#FFFFFF', surface: '#F5FBF5', border: '#E0EEE0', text: '#1A2E1A', muted: '#7A9A7A', dim: '#AECAAE', accent: '#2D7450', accentLight: '#E8F5E8', red: '#D32F2F' };
 const cardShadow = Platform.select({
@@ -37,10 +38,12 @@ export default function VendorServicesScreen() {
   const [pins, setPins] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [branches, setBranches] = useState<Branch[]>([]);
 
   const load = useCallback(async () => {
     try {
-      const [r, sv] = await Promise.all([vendorServicesApi.requests(), vendorServicesApi.list()]);
+      const [r, sv, b] = await Promise.all([vendorServicesApi.requests(), vendorServicesApi.list(), vendorApi.getBranches().catch(() => ({ branches: [] as Branch[] }))]);
+      setBranches(b.branches.filter((x) => x.isActive && !x.suspendedAt));
       setRequests(r);
       setServices(sv);
     } catch {
@@ -101,6 +104,7 @@ export default function VendorServicesScreen() {
                 <Text style={s.cardTitle}>{r.service.title}</Text>
                 <Text style={s.muted}>{r.customer.name}{r.customer.phone ? ` · ${r.customer.phone}` : ''} · {r.preferredTime}</Text>
                 <Text style={s.muted}>{r.address}</Text>
+                {branches.length > 1 && !!r.branch && <Text style={s.muted}>Served by {r.branch.name}</Text>}
                 {!!r.notes && <Text style={s.body14}>“{r.notes}”</Text>}
                 <View style={s.actions}>
                   {r.status === 'REQUESTED' && (
@@ -142,7 +146,7 @@ export default function VendorServicesScreen() {
         ) : (
           <>
             {editing ? (
-              <ServiceForm existing={editing === 'new' ? null : editing} onCancel={() => setEditing(null)} onSaved={async () => { setEditing(null); await load(); }} />
+              <ServiceForm existing={editing === 'new' ? null : editing} branches={branches} onCancel={() => setEditing(null)} onSaved={async () => { setEditing(null); await load(); }} />
             ) : (
               <Btn primary label="Add a service" onPress={() => setEditing('new')} />
             )}
@@ -151,6 +155,13 @@ export default function VendorServicesScreen() {
                 <Text style={s.cardTitle}>{sv.title}{sv.isActive ? '' : ' (hidden)'}</Text>
                 <Text style={s.muted}>{SERVICE_CATEGORY_LABEL[sv.category]} · call-out {naira(sv.calloutFee)}{sv.pricingNote ? ` · ${sv.pricingNote}` : ''}</Text>
                 {!!sv.areas.length && <Text style={s.muted}>Covers {sv.areas.join(', ')}</Text>}
+                {branches.length > 1 && (
+                  <Text style={s.muted}>
+                    {(sv.branchIds ?? []).length === 0
+                      ? 'Whole business'
+                      : (sv.branchIds ?? []).map((id) => branches.find((b) => b.id === id)?.name ?? 'another branch').join(', ')}
+                  </Text>
+                )}
                 <View style={s.actions}>
                   <Btn label="Edit" onPress={() => setEditing(sv)} />
                   <Btn label={sv.isActive ? 'Hide' : 'Show'} onPress={async () => {
@@ -168,7 +179,9 @@ export default function VendorServicesScreen() {
   );
 }
 
-function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService | null; onSaved: () => void; onCancel: () => void }) {
+function ServiceForm({ existing, branches, onSaved, onCancel }: { existing: VendorService | null; branches: Branch[]; onSaved: () => void; onCancel: () => void }) {
+  // The branches it is offered from; empty = the whole business (a booking goes to the nearest ticked branch).
+  const [branchIds, setBranchIds] = useState<string[]>(existing?.branchIds ?? []);
   const [category, setCategory] = useState<ServiceCategory>(existing?.category ?? 'INSTALLATION');
   const [title, setTitle] = useState(existing?.title ?? '');
   const [fee, setFee] = useState(existing ? String(existing.calloutFee) : '');
@@ -190,6 +203,7 @@ function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService 
         pricingNote: note.trim() || undefined,
         description: description.trim() || undefined,
         areas: areas.split(',').map((a) => a.trim()).filter((a) => a.length >= 2),
+        branchIds,
       };
       if (existing) await vendorServicesApi.update(existing.id, payload);
       else await vendorServicesApi.create(payload);
@@ -211,6 +225,24 @@ function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService 
           </TouchableOpacity>
         ))}
       </View>
+      {branches.length > 1 && (
+        <View style={{ gap: 6 }}>
+          <Text style={s.muted}>Offered from (a booking goes to the ticked branch nearest the customer)</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <TouchableOpacity style={[s.chip, branchIds.length === 0 && s.chipOn]} onPress={() => setBranchIds([])}>
+              <Text style={[s.chipText, branchIds.length === 0 && { color: C.accent }]}>Whole business</Text>
+            </TouchableOpacity>
+            {branches.map((b) => {
+              const on = branchIds.includes(b.id);
+              return (
+                <TouchableOpacity key={b.id} style={[s.chip, on && s.chipOn]} onPress={() => setBranchIds(on ? branchIds.filter((x) => x !== b.id) : [...branchIds, b.id])}>
+                  <Text style={[s.chipText, on && { color: C.accent }]}>{on ? '✓ ' : ''}{b.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
       <TextInput style={s.input} value={title} onChangeText={setTitle} placeholder="Name, e.g. Gas cooker installation" placeholderTextColor={C.dim} maxLength={100} />
       <TextInput style={s.input} value={fee} onChangeText={setFee} placeholder="Call-out fee (₦, paid in the app)" placeholderTextColor={C.dim} keyboardType="number-pad" />
       <TextInput style={s.input} value={note} onChangeText={setNote} placeholder="Price of the work, e.g. From ₦5,000" placeholderTextColor={C.dim} maxLength={120} />

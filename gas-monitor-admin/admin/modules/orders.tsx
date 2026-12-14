@@ -79,6 +79,8 @@ export const ordersModule: ResourceConfig<OrderRow> = {
       render: (o) =>
         o.rider ? (
           o.rider.user.name
+        ) : o.status === 'ACCEPTED' && o.fareStatus === 'NEGOTIATING' ? (
+          <span className="adm-muted">Riders bidding{o.poolEnteredAt ? ` · ${formatRelative(o.poolEnteredAt)}` : ''}</span>
         ) : o.status === 'ACCEPTED' ? (
           <span className="adm-muted">In job pool{o.poolEnteredAt ? ` · ${formatRelative(o.poolEnteredAt)}` : ''}</span>
         ) : (
@@ -177,7 +179,12 @@ export const ordersModule: ResourceConfig<OrderRow> = {
         ]
       }
     ],
-    extra: (o) => <OrderRiderAssign order={o} />
+    extra: (o) => (
+      <>
+        <OrderRiderAssign order={o} />
+        {o.fareMode && o.fareMode !== 'FIXED' && <OrderNegotiation order={o} />}
+      </>
+    )
   },
 
   permissions: { read: 'orders.read', assignRider: 'orders.assignRider' },
@@ -295,6 +302,167 @@ function OrderRiderAssign({ order }: { order: OrderRow }) {
         <p role="alert" style={{ color: 'var(--error)', marginTop: 4 }}>
           {error}
         </p>
+      )}
+    </section>
+  );
+}
+
+type Outcome = 'OPEN' | 'CUSTOMER_CHOSE' | 'RIDER_TOOK' | 'WINDOW_CLOSED' | 'ADMIN' | 'CANCELLED' | 'OTHER';
+
+interface NegotiationDetail {
+  fare: {
+    fareMode: 'OFFER' | 'OPEN';
+    fareStatus: string | null;
+    autoAcceptFare: boolean;
+    paidFare: number | null;
+    customerFare: number | null;
+    agreedFare: number | null;
+    deliveryFee: number;
+    deliveryMinFare: number | null;
+    deliveryDistanceKm: number | null;
+    freeDeliveryUsed: boolean;
+    negotiationExpiresAt: string | null;
+    topUpDueAt: string | null;
+    fareLockedAt: string | null;
+    outcome: Outcome | null;
+  };
+  events: { id: string; actor: string; type: string; riderName: string | null; amount: number | null; note: string | null; createdAt: string }[];
+  offers: { id: string; riderName: string | null; kind: string; amount: number; round: number; status: string; createdAt: string }[];
+  topUps: { id: string; amount: number; status: string; paymentProvider: string; reference: string; paidAt: string | null; createdAt: string }[];
+}
+
+const OUTCOME_TEXT: Record<Outcome, string> = {
+  OPEN: 'Still open',
+  CUSTOMER_CHOSE: 'The customer chose a rider',
+  RIDER_TOOK: 'A rider took the fare',
+  WINDOW_CLOSED: 'Nobody agreed in time; taken at the fare paid',
+  ADMIN: 'Assigned by an admin at the fare paid',
+  CANCELLED: 'Cancelled before a fare was agreed',
+  OTHER: 'Settled'
+};
+
+/** Plain words for each negotiation event (backend lib/deliveryNegotiation.ts). */
+function eventText(e: NegotiationDetail['events'][number]): string {
+  const who = e.riderName ?? 'A rider';
+  const amt = e.amount != null ? formatNaira(e.amount) : '';
+  switch (e.type) {
+    case 'OFFERED': return `${who} asked for ${amt}`;
+    case 'COUNTERED': return e.actor === 'CUSTOMER' ? `Customer countered ${who} with ${amt}` : `${who} countered with ${amt}`;
+    case 'ACCEPTED_FARE': return `${who} accepted the customer's fare (${amt})`;
+    case 'ACCEPTED': return `${e.actor === 'CUSTOMER' ? 'Customer' : who} agreed ${amt} with ${e.actor === 'CUSTOMER' ? who : 'the customer'}; waiting for the difference`;
+    case 'LOCKED': return e.actor === 'ADMIN' ? `Assigned ${who} at ${amt}` : e.actor === 'CUSTOMER' ? `Customer chose ${who} at ${amt}` : `${who} took the job at ${amt}`;
+    case 'DECLINED': return e.actor === 'CUSTOMER' ? `Customer declined ${who}'s ${amt}` : `${who} declined the customer's ${amt}`;
+    case 'WITHDRAWN': return `${who} withdrew their offer`;
+    case 'FARE_RAISED': return `Customer raised the fare to ${amt}`;
+    case 'TOPUP_STARTED': return `Customer started paying ${amt}`;
+    case 'TOPUP_PAID': return `Customer paid the difference (${amt})`;
+    case 'TOPUP_LAPSED': return `Difference not paid in time; ${who} released`;
+    case 'REOPENED': return 'Offers reopened';
+    case 'WINDOW_CLOSED': return 'Negotiation window closed: any rider can take it at the fare paid';
+    default: return `${e.type.toLowerCase().replace(/_/g, ' ')}${amt ? ` ${amt}` : ''}`;
+  }
+}
+
+/** The order's fare negotiation: fares, how it was settled, offers, timeline and top-up payments. */
+function OrderNegotiation({ order }: { order: OrderRow }) {
+  const [view, setView] = useState<NegotiationDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    adminFetch(`/orders/${order.id}/negotiation`)
+      .then(async (res) => {
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+        if (!cancelled) setView(body as NegotiationDetail);
+      })
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [order.id]);
+
+  if (error) return <section className="adm-detail-section"><p role="alert" style={{ color: 'var(--error)' }}>{error}</p></section>;
+  if (!view) return <section className="adm-detail-section"><p className="adm-muted">Loading the negotiation…</p></section>;
+  const f = view.fare;
+  const paid = f.paidFare ?? f.deliveryFee;
+
+  return (
+    <section className="adm-detail-section">
+      <h3 className="adm-micro-label">Delivery fare negotiation</h3>
+      <p>
+        {f.fareMode === 'OPEN' ? 'Riders named their price' : `Customer offered ${formatNaira(f.customerFare ?? paid)}`}
+        {f.fareMode === 'OFFER' && (f.autoAcceptFare ? ' · first rider gets the job' : ' · customer chooses')}
+        <span className="adm-td-sub">
+          Paid {formatNaira(paid)}
+          {f.deliveryMinFare != null && ` · minimum ${formatNaira(f.deliveryMinFare)}`}
+          {f.deliveryDistanceKm != null && ` · ${f.deliveryDistanceKm} km`}
+          {f.freeDeliveryUsed && ' · free delivery'}
+        </span>
+      </p>
+      <p style={{ marginTop: 6 }}>
+        <strong>{f.outcome ? OUTCOME_TEXT[f.outcome] : '—'}</strong>
+        {f.agreedFare != null && ` · agreed ${formatNaira(f.agreedFare)}`}
+        {f.fareLockedAt && <span className="adm-td-sub">{formatDateTime(f.fareLockedAt)}</span>}
+        {f.fareStatus === 'AWAITING_TOPUP' && f.topUpDueAt && (
+          <span className="adm-td-sub">Waiting for the customer to pay the difference, due {formatDateTime(f.topUpDueAt)}</span>
+        )}
+        {f.fareStatus === 'NEGOTIATING' && f.negotiationExpiresAt && (
+          <span className="adm-td-sub">Offers close {formatDateTime(f.negotiationExpiresAt)}</span>
+        )}
+      </p>
+
+      {view.offers.length > 0 && (
+        <>
+          <h4 className="adm-micro-label" style={{ marginTop: 12 }}>Offers ({view.offers.length})</h4>
+          <table className="adm-table">
+            <tbody>
+              {view.offers.map((o) => (
+                <tr key={o.id}>
+                  <td>{o.riderName ?? '—'}</td>
+                  <td className="adm-muted">
+                    {o.kind === 'CUSTOMER_COUNTER' ? 'Customer counter' : o.kind === 'RIDER_COUNTER' ? 'Rider price' : 'Accepted fare'}
+                  </td>
+                  <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{formatNaira(o.amount)}</td>
+                  <td><StatusBadge value={o.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {view.events.length > 0 && (
+        <>
+          <h4 className="adm-micro-label" style={{ marginTop: 12 }}>Timeline</h4>
+          <ol style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+            {view.events.map((e) => (
+              <li key={e.id} style={{ padding: '4px 0', borderBottom: '1px solid var(--border)' }}>
+                {eventText(e)}
+                {e.note && <span className="adm-td-sub">{e.note}</span>}
+                <span className="adm-td-sub">{formatDateTime(e.createdAt)}</span>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+
+      {view.topUps.length > 0 && (
+        <>
+          <h4 className="adm-micro-label" style={{ marginTop: 12 }}>Fare difference payments</h4>
+          <table className="adm-table">
+            <tbody>
+              {view.topUps.map((t) => (
+                <tr key={t.id}>
+                  <td style={{ fontFamily: 'var(--font-mono)' }}>{t.reference}</td>
+                  <td className="adm-muted">{t.paymentProvider}</td>
+                  <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{formatNaira(t.amount)}</td>
+                  <td><StatusBadge value={t.status} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </section>
   );

@@ -43,14 +43,21 @@ interface Photo { key: string; uri: string }
 export function AccessoryForm({
   branches,
   existing,
+  copies = 0,
   onSaved,
   onCancel,
 }: {
   branches: Branch[];
   existing?: GasListing | null;
-  onSaved: (listing: GasListing) => void;
+  /** On an edit: how many other branches sell the same product (copies). */
+  copies?: number;
+  /** Every listing saved (a new product at several branches comes back as several copies). */
+  onSaved: (listings: GasListing[], copiesUpdated: boolean) => void;
   onCancel: () => void;
 }) {
+  // A new accessory can go to several branches at once (one copy each); an edit moves one copy.
+  const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [everywhere, setEverywhere] = useState(false);
   const [title, setTitle] = useState(existing?.title ?? '');
   const [category, setCategory] = useState<AccessoryCategory>(existing?.accessoryCategory ?? 'REGULATOR');
   const [brand, setBrand] = useState(existing?.brand ?? '');
@@ -102,10 +109,17 @@ export function AccessoryForm({
         specs: specs.map((x) => ({ label: x.label.trim(), value: x.value.trim() })).filter((x) => x.label && x.value),
         imageKeys: extras.map((p) => p.key),
         ...(main?.key ? { imageKey: main.key } : main ? {} : { imageKey: null }),
-        ...(branchId ? { branchId } : {}),
+        ...(existing ? (branchId ? { branchId } : {}) : branchIds.length ? { branchIds } : {}),
       };
-      const saved = existing ? await vendorApi.updateAccessory(existing.id, payload) : await vendorApi.createAccessory(payload);
-      onSaved(saved);
+      if (!existing && branches.length > 1 && branchIds.length === 0) {
+        setError('Choose at least one branch.');
+        return;
+      }
+      const applyToCopies = !!existing && copies > 0 && everywhere;
+      const saved = existing
+        ? [await vendorApi.updateAccessory(existing.id, { ...payload, ...(applyToCopies ? { applyToCopies: true } : {}) })]
+        : await vendorApi.createAccessory(payload);
+      onSaved(saved, applyToCopies);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save the accessory.');
     } finally {
@@ -115,7 +129,36 @@ export function AccessoryForm({
 
   return (
     <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-      {branches.length > 1 && (
+      {!existing && branches.length > 1 && (
+        <View style={s.field}>
+          <Text style={s.label}>Sell at</Text>
+          <Text style={{ color: C.dim, fontSize: 12 }}>Each branch gets its own copy, so stock and price can differ.</Text>
+          <View style={s.chips}>
+            {branches.map((b) => {
+              const on = branchIds.includes(b.id);
+              return (
+                <TouchableOpacity
+                  key={b.id}
+                  style={[s.chip, on && s.chipOn]}
+                  onPress={() => setBranchIds(on ? branchIds.filter((x) => x !== b.id) : [...branchIds, b.id])}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[s.chipText, on && s.chipTextOn]}>{on ? '✓ ' : ''}{b.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      )}
+      {existing && copies > 0 && (
+        <View style={[s.field, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+          <Text style={{ flex: 1, fontSize: 13, color: C.text }}>
+            Also apply changes at the other {copies === 1 ? 'branch' : `${copies} branches`} selling this product (their stock stays as it is)
+          </Text>
+          <Switch value={everywhere} onValueChange={setEverywhere} trackColor={{ true: C.accent, false: C.border }} />
+        </View>
+      )}
+      {existing && branches.length > 1 && (
         <View style={s.field}>
           <Text style={s.label}>Branch</Text>
           <View style={s.chips}>

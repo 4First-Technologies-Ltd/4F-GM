@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { getAccessToken, getRefreshToken, saveSession, saveTokens, clearSession } from './storage';
 import { LEGAL_VERSION } from './legal';
 import { consentChoices } from './legal-consent';
+import { takeSignupAbout, type CustomerCategory, type HouseholdProfile } from './customerProfile';
 
 // ── Base URL ──────────────────────────────────────────────────────────────────
 // The API lives in the standalone gas-monitor-backend service (Express + Prisma),
@@ -139,6 +140,12 @@ export interface ApiUser {
   analyticsOptIn?: boolean;
   /** How this account can sign in. `password: false` = created with Google/Apple, no password yet. */
   signInMethods?: { password: boolean; google: boolean; apple: boolean };
+  /** What kind of customer and where, as they told us (optional; lib/customerProfile.ts). */
+  customerCategory?: CustomerCategory | null;
+  state?: string | null;
+  lga?: string | null;
+  city?: string | null;
+  area?: string | null;
   createdAt: string;
 }
 
@@ -163,6 +170,8 @@ export interface Branch {
   address: string;
   state?: string | null;
   city?: string | null;
+  /** Local government area (optional). */
+  lga?: string | null;
   lat?: number | null;
   lng?: number | null;
   phone: string;
@@ -181,6 +190,8 @@ export type BranchInput = {
   address: string;
   state?: string;
   city?: string;
+  /** Local government area; empty clears it. */
+  lga?: string;
   phone: string;
   lat?: number;
   lng?: number;
@@ -261,6 +272,10 @@ export interface VendorPlanChange {
 }
 
 export interface GasListing {
+  /** Copies of one product added for several branches share this (own stock and price each). */
+  copyGroupId?: string | null;
+  /** Vendor reads only: entries customers cannot order (not a weight, or out of range). */
+  unorderableSizes?: string[];
   id: string;
   /** GAS (per kg) or ACCESSORY (fixed price). Older servers omit it: gas. */
   kind?: 'GAS' | 'ACCESSORY';
@@ -293,6 +308,10 @@ export interface GasListing {
 
 export interface AccessoryPayload {
   branchId?: string;
+  /** Add the product to several branches at once: one copy each. Wins over branchId. */
+  branchIds?: string[];
+  /** On an edit: repeat it on the other branches' copies (never their stock or branch). */
+  applyToCopies?: boolean;
   title: string;
   accessoryCategory: AccessoryCategory;
   brand?: string;
@@ -349,7 +368,10 @@ export interface VendorOrder {
   id: string;
   /** The branch fulfilling the order; null for orders that predate branches. */
   branchId?: string | null;
-  consumer: { id: string; name: string; email: string };
+  /** Staff never see the customer (vendor staff roles): `consumer` is then a placeholder. */
+  consumer: { id: string | null; name: string; email: string | null };
+  customerHidden?: boolean;
+  branch?: { id: string; name: string } | null;
   listing: GasListing;
   assignedAt?: string | null;
   rider?: { id: string; phone: string; user: { name: string } } | null;
@@ -551,8 +573,21 @@ export const authApi = {
       body: JSON.stringify({
         name, email, password, role, acceptedTerms: true, legalVersion: LEGAL_VERSION, ...consentChoices(),
         ...(referralCode?.trim() ? { referralCode: referralCode.trim() } : {}),
+        // Optional answers from the sign-up form (data framework §4.1).
+        ...(role === 'CONSUMER' ? takeSignupAbout() : {}),
       }),
     });
+  },
+
+  /** The optional household profile (null until filled in). */
+  async getHousehold(): Promise<HouseholdProfile | null> {
+    return (await request<{ household: HouseholdProfile | null }>('/api/auth/me/household', { auth: true })).household;
+  },
+  async saveHousehold(h: Partial<HouseholdProfile>): Promise<HouseholdProfile> {
+    return (await request<{ household: HouseholdProfile }>('/api/auth/me/household', { method: 'PUT', auth: true, body: JSON.stringify(h) })).household;
+  },
+  async clearHousehold(): Promise<void> {
+    await request('/api/auth/me/household', { method: 'DELETE', auth: true });
   },
 
   async verifyOtp(email: string, otp: string): Promise<AuthResponse> {
@@ -730,6 +765,11 @@ export const authApi = {
     unitPreference: UnitPreference;
     marketingOptIn: boolean;
     analyticsOptIn: boolean;
+    customerCategory: CustomerCategory | null;
+    state: string | null;
+    lga: string | null;
+    city: string | null;
+    area: string | null;
   }>): Promise<ApiUser> {
     const data = await request<{ user: ApiUser }>('/api/auth/me', {
       method: 'PATCH',
@@ -746,6 +786,11 @@ export const authApi = {
    * orders or deliveries are in flight (and `CONTACT_SUPPORT` for vendors with
    * unpaid earnings). On success the account is anonymised, so the local session goes too.
    */
+  /** What deleting would remove, and anything stopping it now. Changes nothing. */
+  deletionCheck(): Promise<DeletionCheck> {
+    return request<DeletionCheck>('/api/auth/me/deletion-check', { auth: true });
+  },
+
   async deleteAccount(proof: string | ReauthProof): Promise<void> {
     await request('/api/auth/me', {
       method: 'DELETE',
@@ -908,6 +953,11 @@ export const vendorApi = {
     return res.branch;
   },
 
+  /** What closing a branch would hide and who it leaves with no open branch. Changes nothing. Owner only. */
+  branchCloseCheck(id: string): Promise<BranchCloseCheck> {
+    return request<BranchCloseCheck>(`/api/vendor/branches/${id}/close-check`, { auth: true });
+  },
+
   async branchAction(id: string, action: 'make-main' | 'deactivate' | 'reactivate'): Promise<Branch> {
     const res = await request<{ branch: Branch }>(`/api/vendor/branches/${id}/${action}`, {
       method: 'POST', auth: true,
@@ -915,8 +965,12 @@ export const vendorApi = {
     return res.branch;
   },
 
+  /** Every copy created (one per branch in `branchIds`). */
   async createListing(data: {
     branchId?: string;
+    /** Add to several branches at once: one copy each, own stock and price. */
+    branchIds?: string[];
+    sellsLoose?: boolean;
     gasType: GasType;
     customName?: string;
     pricePerKg: number;
@@ -925,23 +979,23 @@ export const vendorApi = {
     inStock?: boolean;
     /** Key from `vendorApi.uploadImage('listing', …)`. */
     imageKey?: string | null;
-  }): Promise<GasListing> {
-    const res = await request<{ listing: GasListing }>('/api/vendor/listings', {
+  }): Promise<GasListing[]> {
+    const res = await request<{ listing: GasListing; listings?: GasListing[] }>('/api/vendor/listings', {
       method: 'POST',
       auth: true,
       body: JSON.stringify(data),
     });
-    return res.listing;
+    return res.listings ?? [res.listing];
   },
 
-  /** An accessory: fixed price, optional stock, gallery and details (backend lib/accessories.ts). */
-  async createAccessory(data: AccessoryPayload): Promise<GasListing> {
-    const res = await request<{ listing: GasListing }>('/api/vendor/listings', {
+  /** An accessory: fixed price, optional stock, gallery and details (backend lib/accessories.ts). Every copy created. */
+  async createAccessory(data: AccessoryPayload): Promise<GasListing[]> {
+    const res = await request<{ listing: GasListing; listings?: GasListing[] }>('/api/vendor/listings', {
       method: 'POST',
       auth: true,
       body: JSON.stringify({ ...data, kind: 'ACCESSORY' }),
     });
-    return res.listing;
+    return res.listings ?? [res.listing];
   },
 
   async updateAccessory(id: string, data: Partial<AccessoryPayload>): Promise<GasListing> {
@@ -960,8 +1014,12 @@ export const vendorApi = {
     cylinderSizes: string[];
     otherSizes: string;
     inStock: boolean;
+    sellsLoose: boolean;
+    branchId: string;
     /** Key from `vendorApi.uploadImage('listing', …)`; null removes the photo. */
     imageKey: string | null;
+    /** Repeat the edit on the other branches' copies (never their stock or branch). */
+    applyToCopies: boolean;
   }>): Promise<GasListing> {
     const res = await request<{ listing: GasListing }>(`/api/vendor/listings/${id}`, {
       method: 'PATCH',
@@ -1018,7 +1076,13 @@ export interface RiderOrder {
   vendor?: { id: string; businessName: string; businessAddress?: string | null; phone: string } | null;
   /** Where to collect the order. */
   branch?: { id: string; name: string; address: string; phone: string; lat: number | null; lng: number | null } | null;
+  /** Open bidding: AWAITING_TOPUP = the customer still has to pay the agreed fare; no pickup until then. */
+  fareStatus?: DeliveryFareStatus | null;
+  agreedFare?: number | null;
+  topUpDueAt?: string | null;
 }
+
+export type DeliveryFareStatus = 'NEGOTIATING' | 'AWAITING_TOPUP' | 'LOCKED' | 'EXPIRED';
 
 // ── Payout account (vendors and riders) ─────────────────────────────────────
 
@@ -1185,7 +1249,35 @@ export const riderApi = {
   async releaseJob(id: string): Promise<void> {
     await request(`/api/rider/jobs/${id}/release`, { method: 'POST', auth: true });
   },
+
+  /** Open bidding: no amount = accept the customer's fare; an amount = ask for more. `locked` = the job is yours. */
+  async makeOffer(jobId: string, amount?: number): Promise<{ offer: RiderOffer; locked: unknown | null }> {
+    return request(`/api/rider/jobs/${jobId}/offers`, {
+      method: 'POST',
+      auth: true,
+      body: JSON.stringify(amount != null ? { amount } : {}),
+    });
+  },
+
+  /** Answer a customer's counteroffer. Accepting it gives the rider the job. */
+  async respondToOffer(offerId: string, action: 'accept' | 'decline'): Promise<{ locked: unknown | null }> {
+    return request(`/api/rider/offers/${offerId}/${action}`, { method: 'POST', auth: true });
+  },
+
+  async withdrawOffer(offerId: string): Promise<void> {
+    await request(`/api/rider/offers/${offerId}/withdraw`, { method: 'POST', auth: true });
+  },
 };
+
+/** A rider's open offer on a job, or the customer's counter to it (`fromCustomer`). */
+export interface RiderOffer {
+  id: string;
+  kind: 'ACCEPT_CUSTOMER_FARE' | 'RIDER_COUNTER' | 'CUSTOMER_COUNTER';
+  amount: number;
+  round: number;
+  expiresAt: string;
+  fromCustomer?: boolean;
+}
 
 /** One job in the pool. Customer details are only shown once the rider takes it. */
 export interface RiderJob {
@@ -1203,12 +1295,24 @@ export interface RiderJob {
   riderPay: number;
   distanceKm: number | null;
   waitingSince: string;
+  /** Open bidding (absent on an older server). fare = the delivery fare on offer; the rider earns riderSharePercent of it. */
+  fare?: number;
+  riderSharePercent?: number;
+  fareMode?: 'FIXED' | 'OFFER' | 'OPEN' | null;
+  negotiating?: boolean;
+  /** CLAIM: take it now. AUTO_LOCK: accepting the fare takes it. OFFER_REQUIRED: the customer chooses. */
+  takeMode?: 'CLAIM' | 'AUTO_LOCK' | 'OFFER_REQUIRED';
+  maxFare?: number | null;
+  tripKm?: number | null;
+  negotiationEndsAt?: string | null;
+  myOffer?: RiderOffer | null;
+  countersLeft?: number;
 }
 
 export interface RiderJobsResponse {
   online: boolean;
   approved: boolean;
-  activeJob: { id: string; status: OrderStatus } | null;
+  activeJob: { id: string; status: OrderStatus; fareStatus?: DeliveryFareStatus | null; agreedFare?: number | null; topUpDueAt?: string | null } | null;
   jobs: RiderJob[];
 }
 
@@ -1252,6 +1356,15 @@ export interface ConsumerOrder {
   /** The customer gives it to the rider at the door; the delivery can't be completed without it. */
   deliveryPin?: string | null;
   riderId?: string | null;
+  /** Open bidding (backend lib/deliveryNegotiation.ts). FIXED/null = no negotiation. */
+  fareMode?: 'FIXED' | 'OFFER' | 'OPEN' | null;
+  fareStatus?: DeliveryFareStatus | null;
+  customerFare?: number | null;
+  paidFare?: number | null;
+  agreedFare?: number | null;
+  autoAcceptFare?: boolean;
+  negotiationExpiresAt?: string | null;
+  topUpDueAt?: string | null;
   acceptedAt?: string | null;
   pickedUpAt?: string | null;
   deliveredAt?: string | null;
@@ -1278,6 +1391,106 @@ export interface InitializeOrderPayload {
   promoCode?: string;
   /** Use one referral free-delivery credit. */
   useFreeDelivery?: boolean;
+  /** Where the delivery goes (the saved address's point). Omitted: the server looks the address up. */
+  deliveryLat?: number;
+  deliveryLng?: number;
+  /** The customer's delivery fare offer, between the quote's minimum and maximum. Omitted: the minimum. */
+  deliveryOffer?: number;
+  /** Open bidding (only while switched on): OFFER = riders see deliveryOffer; OPEN = riders name their price, the minimum is paid now. */
+  fareMode?: 'OFFER' | 'OPEN';
+  /** OFFER only: the first rider to accept the fare gets the job (default true). */
+  autoAcceptRider?: boolean;
+}
+
+/** Delivery fare for a trip (backend lib/deliveryPricing.ts). FALLBACK = the location was unknown. */
+export interface DeliveryQuote {
+  minFare: number;
+  recommendedFare: number;
+  maxFare: number;
+  distanceKm: number | null;
+  basis: 'DISTANCE' | 'FALLBACK';
+  zone: string | null;
+  /** Open bidding is switched on: checkout offers the fare choices. */
+  bidding?: boolean;
+}
+
+/** A rider's offer as the customer sees it (GET /api/orders/:id/negotiation). */
+export interface FareOffer {
+  id: string;
+  kind: 'ACCEPT_CUSTOMER_FARE' | 'RIDER_COUNTER' | 'CUSTOMER_COUNTER';
+  /** The customer's own counter, waiting for the rider. */
+  fromCustomer: boolean;
+  amount: number;
+  round: number;
+  expiresAt: string;
+  rider: {
+    id: string;
+    name: string;
+    vehicleType: string | null;
+    rating: { average: number | null; count: number } | null;
+    deliveries: number;
+    distanceKm: number | null;
+  };
+}
+
+export interface Negotiation {
+  fare: {
+    mode: 'FIXED' | 'OFFER' | 'OPEN' | null;
+    status: DeliveryFareStatus | null;
+    customerFare: number;
+    paidFare: number;
+    agreedFare: number | null;
+    minFare: number;
+    recommendedFare: number | null;
+    maxFare: number;
+    autoAccept: boolean;
+    freeDelivery: boolean;
+    negotiationExpiresAt: string | null;
+    topUpDueAt: string | null;
+    /** What is left to pay on the agreed fare (0 when nothing is due). */
+    topUpDue: number;
+    lockedAt: string | null;
+    maxCounterRounds: number;
+  };
+  offers: FareOffer[];
+  pendingTopUp: { id: string; amount: number; reference: string; createdAt: string } | null;
+  history: { actor: string; type: string; amount: number | null; note: string | null; createdAt: string }[];
+}
+
+/** The customer's side of open bidding: choose a rider, counter, raise the fare, pay the difference. */
+export const fareApi = {
+  async view(orderId: string): Promise<Negotiation> {
+    return request<Negotiation>(`/api/orders/${orderId}/negotiation`, { auth: true });
+  },
+  /** Raise the fare every rider sees (nothing is charged until a rider is agreed), or switch first-come on or off. */
+  async update(orderId: string, input: { amount?: number; autoAccept?: boolean }): Promise<Negotiation> {
+    return request<Negotiation>(`/api/orders/${orderId}/fare`, { method: 'PATCH', auth: true, body: JSON.stringify(input) });
+  },
+  async accept(orderId: string, offerId: string): Promise<unknown> {
+    return request(`/api/orders/${orderId}/offers/${offerId}/accept`, { method: 'POST', auth: true });
+  },
+  async decline(orderId: string, offerId: string): Promise<void> {
+    await request(`/api/orders/${orderId}/offers/${offerId}/decline`, { method: 'POST', auth: true });
+  },
+  async counter(orderId: string, offerId: string, amount: number): Promise<void> {
+    await request(`/api/orders/${orderId}/offers/${offerId}/counter`, { method: 'POST', auth: true, body: JSON.stringify({ amount }) });
+  },
+  /** Start paying the difference (the app intercepts CALLBACK_URL). `paid` = nothing left to pay. */
+  async startTopUp(
+    orderId: string,
+    input: { paymentProvider?: string; platform: 'web' | 'app' },
+  ): Promise<{ paid: true } | { paid: false; topUpId: string; reference: string; authorizationUrl: string; amount: number }> {
+    return request(`/api/orders/${orderId}/topups`, { method: 'POST', auth: true, body: JSON.stringify(input) });
+  },
+  async verifyTopUp(orderId: string, reference: string): Promise<Negotiation & { state: 'paid' | 'pending' | 'failed' }> {
+    return request(`/api/orders/${orderId}/topups/verify`, { method: 'POST', auth: true, body: JSON.stringify({ reference }) });
+  },
+};
+
+/** "4.2 km" next to the delivery fee, or a note that the address was not located. */
+export function fareNote(q: DeliveryQuote | null | undefined): string | null {
+  if (!q) return null;
+  return q.distanceKm != null ? `${q.distanceKm} km` : 'standard fare';
 }
 
 /** What checkout will charge (POST /api/orders/quote). `promoError` explains a code that does not apply. */
@@ -1290,6 +1503,8 @@ export interface OrderQuote {
   totalAmount: number;
   freeDeliveryCredits: number;
   promoError: string | null;
+  /** Vendor orders: the delivery fare range for this trip and the fee charged. */
+  delivery?: (DeliveryQuote & { fee: number }) | null;
 }
 
 export interface OrderReview {
@@ -1408,7 +1623,7 @@ export interface AppNotification {
   title: string;
   body: string;
   /** Where tapping it leads: REFILL or MONITOR (the device id is in `refId`). Null for plain messages. */
-  kind?: 'REFILL' | 'MONITOR' | 'ORDER' | 'LISTING' | 'BILLING' | 'SERVICE' | null;
+  kind?: 'REFILL' | 'MONITOR' | 'ORDER' | 'LISTING' | 'BILLING' | 'SERVICE' | 'SUPPORT' | null;
   refId?: string | null;
   readAt: string | null;
   createdAt: string;
@@ -1711,10 +1926,35 @@ export interface SavedAddress {
   id: string;
   label: string;
   fullAddress: string;
+  /** Where it is, for delivery pricing by distance; null = not known. */
+  lat?: number | null;
+  lng?: number | null;
   isDefault: boolean;
   createdAt: string;
   updatedAt: string;
 }
+
+/** The order fields for delivering to a saved address: its text and, when known, its point. */
+export function deliveryTo(a: SavedAddress) {
+  return {
+    deliveryAddress: a.fullAddress,
+    ...(a.lat != null && a.lng != null ? { deliveryLat: a.lat, deliveryLng: a.lng } : {}),
+  };
+}
+
+/**
+ * Address search for the map picker (components/location-picker.tsx). Public, so it works
+ * during vendor sign-up before there is a session. `available: false` = the server has
+ * no geocoding key: hide the search and let people move the map themselves.
+ */
+export const geoApi = {
+  async config(): Promise<{ available: boolean }> {
+    return request('/api/geocode/config');
+  },
+  async search(q: string, near?: { city?: string; state?: string }): Promise<{ available: boolean; point: { lat: number; lng: number } | null }> {
+    return request('/api/geocode', { method: 'POST', body: JSON.stringify({ q, ...near }) });
+  },
+};
 
 export const addressApi = {
   async list(): Promise<SavedAddress[]> {
@@ -1722,7 +1962,8 @@ export const addressApi = {
     return data.addresses;
   },
 
-  async create(payload: { label: string; fullAddress: string; isDefault?: boolean }): Promise<SavedAddress> {
+  /** lat/lng: both or neither (omitted: the server looks the address up). */
+  async create(payload: { label: string; fullAddress: string; isDefault?: boolean; lat?: number; lng?: number }): Promise<SavedAddress> {
     const data = await request<{ address: SavedAddress }>('/api/addresses', {
       method: 'POST',
       auth: true,
@@ -1733,7 +1974,7 @@ export const addressApi = {
 
   async update(
     id: string,
-    payload: Partial<{ label: string; fullAddress: string; isDefault: boolean }>,
+    payload: Partial<{ label: string; fullAddress: string; isDefault: boolean; lat: number | null; lng: number | null }>,
   ): Promise<SavedAddress> {
     const data = await request<{ address: SavedAddress }>(`/api/addresses/${id}`, {
       method: 'PATCH',
@@ -1992,6 +2233,163 @@ export const deviceApi = {
 
 // ── Branch manager API ────────────────────────────────────────────────────────
 
+// ── Vendor staff roles (backend lib/vendorAccess.ts) ───────────────────────────
+
+export type VendorPermission =
+  | 'orders.view' | 'orders.respond' | 'stock.update' | 'products.edit' | 'prices.edit'
+  | 'branches.pause' | 'branches.hours' | 'services.view' | 'services.handle' | 'services.edit'
+  | 'earnings.view' | 'reviews.view' | 'support.tickets';
+
+export interface PermissionInfo {
+  key: VendorPermission;
+  group: string;
+  label: string;
+  description: string;
+  implies: VendorPermission[];
+}
+
+export interface StaffRole {
+  id: string;
+  name: string;
+  description: string | null;
+  permissions: VendorPermission[];
+  presetKey: string | null;
+  staffCount: number;
+}
+
+export interface TeamMember {
+  id: string;
+  email: string;
+  userId: string | null;
+  name: string | null;
+  lastActiveAt: string | null;
+  status: 'INVITED' | 'EXPIRED' | 'ACTIVE' | 'REVOKED';
+  role: { id: string; name: string };
+  allBranches: boolean;
+  branches: { id: string; name: string }[];
+  scope: string;
+}
+
+export interface TeamActivityEntry {
+  id: string;
+  userId: string;
+  actorName: string;
+  asOwner: boolean;
+  action: string;
+  summary: string;
+  client: 'app' | 'web' | null;
+  createdAt: string;
+}
+
+export interface VendorAccess {
+  business: { id: string; businessName: string; status: VendorStatus; billingModel: 'COMMISSION' | 'SUBSCRIPTION' };
+  isOwner: boolean;
+  staffId: string | null;
+  role: { id: string; name: string } | null;
+  permissions: VendorPermission[];
+  allBranches: boolean;
+  branches: {
+    id: string;
+    name: string;
+    address: string;
+    isActive: boolean;
+    suspendedAt: string | null;
+    acceptingOrders: boolean;
+    openingHours: OpeningHours | null;
+  }[];
+  memberships: { staffId: string; businessName: string; roleName: string }[];
+}
+
+export type StaffScopeInput = { allBranches?: boolean; branchIds?: string[] };
+
+export const accessApi = {
+  get(): Promise<VendorAccess> {
+    return request('/api/vendor/access', { auth: true });
+  },
+  async switchBusiness(staffId: string): Promise<void> {
+    await request('/api/vendor/access/switch', { method: 'POST', auth: true, body: JSON.stringify({ staffId }) });
+  },
+};
+
+/** The owner's team: roles, staff and activity (owner only on the server). */
+export const teamApi = {
+  permissions(): Promise<{ permissions: PermissionInfo[] }> {
+    return request('/api/vendor/team/permissions', { auth: true });
+  },
+  async roles(): Promise<StaffRole[]> {
+    return (await request<{ roles: StaffRole[] }>('/api/vendor/team/roles', { auth: true })).roles;
+  },
+  async saveRole(id: string | null, input: { name: string; description?: string | null; permissions: VendorPermission[] }): Promise<StaffRole> {
+    const res = await request<{ role: StaffRole }>(id ? `/api/vendor/team/roles/${id}` : '/api/vendor/team/roles', {
+      method: id ? 'PATCH' : 'POST',
+      auth: true,
+      body: JSON.stringify(input),
+    });
+    return res.role;
+  },
+  async copyRole(id: string): Promise<StaffRole> {
+    return (await request<{ role: StaffRole }>(`/api/vendor/team/roles/${id}/copy`, { method: 'POST', auth: true, body: '{}' })).role;
+  },
+  async removeRole(id: string): Promise<void> {
+    await request(`/api/vendor/team/roles/${id}`, { method: 'DELETE', auth: true });
+  },
+  async staff(): Promise<TeamMember[]> {
+    return (await request<{ staff: TeamMember[] }>('/api/vendor/team/staff', { auth: true })).staff;
+  },
+  invite(input: { email: string; roleId: string } & StaffScopeInput): Promise<{ staff: TeamMember; emailSent: boolean }> {
+    return request('/api/vendor/team/staff', { method: 'POST', auth: true, body: JSON.stringify(input) });
+  },
+  resend(id: string): Promise<{ staff: TeamMember; emailSent: boolean }> {
+    return request(`/api/vendor/team/staff/${id}/resend`, { method: 'POST', auth: true });
+  },
+  async update(id: string, input: { roleId?: string } & StaffScopeInput): Promise<TeamMember> {
+    return (await request<{ staff: TeamMember }>(`/api/vendor/team/staff/${id}`, { method: 'PATCH', auth: true, body: JSON.stringify(input) })).staff;
+  },
+  async remove(id: string): Promise<void> {
+    await request(`/api/vendor/team/staff/${id}`, { method: 'DELETE', auth: true });
+  },
+  activity(before?: string): Promise<{ entries: TeamActivityEntry[]; nextBefore: string | null }> {
+    return request(`/api/vendor/team/activity${before ? `?before=${encodeURIComponent(before)}` : ''}`, { auth: true });
+  },
+};
+
+// ── Business support inbox (backend routes/vendorSupport.ts) ───────────────────
+
+export type SupportCategory = 'ORDER' | 'PAYMENT' | 'DELIVERY' | 'ACCOUNT' | 'VENDOR' | 'ACCESSORY' | 'SERVICE' | 'SAFETY' | 'DEVICE' | 'MEASUREMENT' | 'OTHER';
+export type SupportStatus = 'OPEN' | 'PENDING' | 'RESOLVED' | 'CLOSED';
+
+export interface SupportTicket {
+  id: string;
+  number: number;
+  subject: string;
+  category: SupportCategory;
+  status: SupportStatus;
+  orderId: string | null;
+  requesterName: string;
+  openedByRole: string | null;
+  createdAt: string;
+  lastMessageAt: string;
+}
+
+export interface SupportThread extends SupportTicket {
+  messages: { id: string; author: 'REQUESTER' | 'ADMIN' | 'SYSTEM'; authorName: string; body: string; createdAt: string; fromBusiness: boolean }[];
+}
+
+export const supportApi = {
+  async list(status?: 'open' | 'closed'): Promise<SupportTicket[]> {
+    return (await request<{ tickets: SupportTicket[] }>(`/api/vendor/support${status ? `?status=${status}` : ''}`, { auth: true })).tickets;
+  },
+  async open(input: { subject: string; category: SupportCategory; message: string; orderId?: string }): Promise<SupportThread> {
+    return (await request<{ ticket: SupportThread }>('/api/vendor/support', { method: 'POST', auth: true, body: JSON.stringify(input) })).ticket;
+  },
+  async get(id: string): Promise<SupportThread> {
+    return (await request<{ ticket: SupportThread }>(`/api/vendor/support/${id}`, { auth: true })).ticket;
+  },
+  async reply(id: string, body: string): Promise<SupportThread> {
+    return (await request<{ ticket: SupportThread }>(`/api/vendor/support/${id}/messages`, { method: 'POST', auth: true, body: JSON.stringify({ body }) })).ticket;
+  },
+};
+
 export const staffApi = {
   async me(): Promise<StaffBranch[]> {
     const res = await request<{ branches: StaffBranch[] }>('/api/staff/me', { auth: true });
@@ -2058,8 +2456,10 @@ export const companyApi = {
     return request('/api/company/riders', { auth: true });
   },
 
-  async inviteRider(email: string): Promise<void> {
-    await request('/api/company/riders/invite', { method: 'POST', auth: true, body: JSON.stringify({ email }) });
+  /** `emailSent` is false when the invite was saved but the email could not be delivered. */
+  async inviteRider(email: string): Promise<{ emailSent: boolean }> {
+    const res = await request<{ emailSent?: boolean }>('/api/company/riders/invite', { method: 'POST', auth: true, body: JSON.stringify({ email }) });
+    return { emailSent: res?.emailSent === true };
   },
 
   async withdrawInvite(id: string): Promise<void> {
@@ -2073,5 +2473,58 @@ export const companyApi = {
   async getDeliveries(): Promise<FleetDelivery[]> {
     const res = await request<{ orders: FleetDelivery[] }>('/api/company/deliveries', { auth: true });
     return res.orders;
+  },
+};
+
+/** GET /api/auth/me/deletion-check */
+export interface DeletionCheck {
+  canDelete: boolean;
+  blocker: { message: string; code: string | null } | null;
+  business: { name: string; branches: number; listings: number; services: number; staff: number } | null;
+  rider: boolean;
+  company: { name: string; riders: number } | null;
+  /** Businesses this person works in as staff. */
+  staffPlaces: number;
+}
+
+/** GET /api/vendor/branches/:id/close-check */
+export interface BranchCloseCheck {
+  branch: { id: string; name: string };
+  canClose: boolean;
+  reason: { message: string; code: string } | null;
+  openOrders: number;
+  listings: number;
+  inStockListings: number;
+  servicesOnlyHere: number;
+  servicesAlsoElsewhere: number;
+  staffOnlyHere: number;
+  staffAlsoElsewhere: number;
+}
+
+// ── Safety reports (data framework §16) ────────────────────────────────────────
+export type SafetyCategory = 'LEAK_SUSPECTED' | 'FIRE' | 'EXPLOSION' | 'CYLINDER_DAMAGE' | 'REGULATOR_FAULT' | 'HOSE_FAULT' | 'APPLIANCE_FAULT' | 'INJURY' | 'NEAR_MISS' | 'OTHER';
+export type SafetySeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+export type SafetyStatus = 'REPORTED' | 'UNDER_INVESTIGATION' | 'INSPECTED' | 'CONFIRMED' | 'UNCONFIRMED' | 'RESOLVED';
+export interface SafetyReport {
+  id: string;
+  number: number;
+  category: SafetyCategory;
+  reportedSeverity: SafetySeverity;
+  description: string;
+  status: SafetyStatus;
+  location: string | null;
+  state: string | null;
+  city: string | null;
+  correctiveAction: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export const safetyApi = {
+  async report(input: { category: SafetyCategory; severity: SafetySeverity; description: string; equipment?: string; location?: string; state?: string; city?: string }): Promise<SafetyReport> {
+    return (await request<{ incident: SafetyReport }>('/api/safety/incidents', { method: 'POST', auth: true, body: JSON.stringify(input) })).incident;
+  },
+  async mine(): Promise<SafetyReport[]> {
+    return (await request<{ incidents: SafetyReport[] }>('/api/safety/incidents', { auth: true })).incidents;
   },
 };

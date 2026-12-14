@@ -12,7 +12,7 @@ const META: Record<UserRole, { icon: typeof Store; title: string; sub: string; j
   VENDOR: { icon: Store, title: 'Vendor', sub: 'Manage your listings and orders', join: 'Register your business' },
   RIDER: { icon: Bike, title: 'Rider', sub: 'Accept deliveries and earn', join: 'Become a delivery partner' },
   LOGISTICS_COMPANY: { icon: Truck, title: 'Logistics company', sub: 'Run your fleet of riders', join: 'Register your fleet' },
-  BRANCH_MANAGER: { icon: UserCog, title: 'Branch manager', sub: 'Orders and stock for your branch', join: '' }
+  BRANCH_MANAGER: { icon: UserCog, title: 'Business staff', sub: 'The team you were invited to', join: '' }
 };
 
 function statusText(r: RoleInfo, current: boolean): string {

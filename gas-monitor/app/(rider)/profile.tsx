@@ -11,6 +11,7 @@ import { authApi, riderApi, ApiUser, RiderProfile } from '@/lib/api';
 import { getSavedUser } from '@/lib/storage';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { SafetyLink } from '@/components/safety-link';
 import { MyRating } from '@/components/my-rating';
 import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
@@ -206,6 +207,7 @@ export default function RiderProfileScreen() {
 
           <SwitchRoleLink />
           <MyRating role="rider" />
+          <SafetyLink />
           <ReportBugLink />
         <PrivacyLink />
           <DeleteAccountLink />

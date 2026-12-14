@@ -4,13 +4,20 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { VendorServices } from '@/components/vendor/VendorServices';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { NoAccess } from '@/components/staff/NoAccess';
 import { REQUEST_STATUS_LABEL, servicesApi, type CustomerServiceRequest } from '@/lib/services';
 import { formatNaira } from '@/lib/format';
 
 /** Businesses manage their services and bookings here; customers see the visits they booked. */
 export default function DashboardServicesPage() {
   const { user } = useAuth();
+  const staff = useVendorAccess();
   if (user?.role === 'VENDOR') return <VendorServices />;
+  if (user?.role === 'BRANCH_MANAGER') {
+    if (staff.loading) return null;
+    return staff.canAny(['services.view', 'services.edit']) ? <VendorServices /> : <NoAccess what="services" />;
+  }
   return <CustomerBookings />;
 }
 

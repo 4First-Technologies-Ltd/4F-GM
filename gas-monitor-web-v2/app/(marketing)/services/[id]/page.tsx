@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { track } from '@/lib/analytics';
 import { useParams } from 'next/navigation';
 import { AlertCircle, Check, MapPin, Star } from 'lucide-react';
 import { useAuth } from '@/lib/auth-context';
@@ -27,6 +28,7 @@ export default function ServicePage() {
 
   useEffect(() => {
     fetchService(id).then(setService);
+    track('service_provider_viewed', { serviceId: id });
     ordersApi
       .paymentProviders()
       .then((r) => {
@@ -107,6 +109,15 @@ export default function ServicePage() {
                 {service.radiusKm ? ` (up to ${service.radiusKm} km)` : ''}
               </dd>
             </div>
+            {(service.branches?.length ?? 0) > 1 && (
+              <div className="rounded-xl border border-border/70 bg-card/60 p-4">
+                <dt className="text-muted-foreground">Offered from</dt>
+                <dd className="mt-1 font-medium">
+                  {service.branches!.map((b) => [b.name, b.city].filter(Boolean).join(', ')).join(' · ')}
+                </dd>
+                <dd className="mt-1 text-xs text-muted-foreground">The branch nearest your address handles the visit.</dd>
+              </div>
+            )}
           </dl>
         </div>
 

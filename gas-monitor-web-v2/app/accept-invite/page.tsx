@@ -12,7 +12,7 @@ import { LegalConsent } from '@/components/legal/LegalConsent';
 import { LogoEmblem } from '@/components/site/Logo';
 
 /**
- * Where an invited branch manager lands from the invitation email. This page is
+ * Where an invited staff member (vendor staff roles) lands from the invitation email. This page is
  * deliberately not linked from sign-up: the one-time link in the email is the only
  * way in, and it proves the invitee owns the address.
  */
@@ -130,9 +130,10 @@ function AcceptInviteContent() {
   if (state === 'linked') {
     return (
       <Shell>
-        <h1 className="text-2xl font-bold text-foreground mb-2">Branch added</h1>
+        <h1 className="text-2xl font-bold text-foreground mb-2">You have joined {invite?.businessName}</h1>
         <p className="text-sm text-muted-foreground mb-6">
-          {invite?.branchName} is now on your branch manager account. Sign in to see it.
+          It is now on your account{invite?.roleName ? ` as ${invite.roleName}` : ''}. Sign in, then switch to &ldquo;Business staff&rdquo; to work
+          there.
         </p>
         <ButtonLink href="/sign-in" size="lg" className="w-full">
           Sign in
@@ -148,15 +149,23 @@ function AcceptInviteContent() {
     <Shell>
       <h1 className="text-2xl font-bold text-foreground mb-2">Set up your account</h1>
       <p className="text-sm text-muted-foreground mb-6">
-        <strong className="text-foreground">{invite?.businessName}</strong> invited you to manage{' '}
-        <strong className="text-foreground">{invite?.branchName}</strong>.
+        <strong className="text-foreground">{invite?.businessName}</strong> invited you to join their team
+        {invite?.roleName ? (
+          <>
+            {' '}as <strong className="text-foreground">{invite.roleName}</strong>
+          </>
+        ) : null}
+        .
+      </p>
+      <p className="-mt-4 mb-6 text-sm text-muted-foreground">
+        Branches: <strong className="text-foreground">{invite?.scope ?? invite?.branchName}</strong>
       </p>
 
       {mismatch ? (
         <>
           <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
-            {invite?.email} already has a 4FG account of a different type, which cannot also manage a branch. Ask the
-            vendor to invite a different email address.
+            {invite?.email} already has a 4FG account that cannot join this team. Ask the business owner to invite a
+            different email address.
           </p>
           <ButtonLink href="/sign-in" variant="outline" size="lg" className="mt-6">
             Sign in
@@ -165,8 +174,8 @@ function AcceptInviteContent() {
       ) : invite?.canLink ? (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            You already have a branch manager account for <strong className="text-foreground">{invite.email}</strong>.
-            Add this branch to it.
+            You already have a 4FG account for <strong className="text-foreground">{invite.email}</strong>. Join this team
+            with it.
           </p>
           {error && (
             <p className="text-sm text-destructive" role="alert">
@@ -174,7 +183,7 @@ function AcceptInviteContent() {
             </p>
           )}
           <Button type="submit" size="lg" className="w-full" disabled={submitting}>
-            {submitting ? 'Adding…' : 'Add this branch'}
+            {submitting ? 'Joining…' : 'Join the team'}
           </Button>
         </form>
       ) : (

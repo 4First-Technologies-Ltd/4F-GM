@@ -3,6 +3,7 @@
 import { FormEvent, useState } from 'react';
 import { AlertCircle, Plus, X } from 'lucide-react';
 import { Button } from '@/components/motion/button/base';
+import { BranchMultiPicker } from './BranchMultiPicker';
 import { ImageUpload } from '@/components/vendor/ImageUpload';
 import { vendorApi, type AccessoryCategory, type Branch, type GasListing } from '@/lib/api';
 import { ACCESSORY_CATEGORY_LABEL } from '@/lib/catalog';
@@ -28,14 +29,21 @@ interface Photo {
 export function AccessoryForm({
   branches,
   existing,
+  copies = 0,
   onSaved,
   onCancel
 }: {
   branches: Branch[];
   existing?: GasListing | null;
-  onSaved: (listing: GasListing) => void;
+  /** On an edit: how many other branches sell the same product (copies). */
+  copies?: number;
+  /** Every listing saved (a new product at several branches comes back as several copies). */
+  onSaved: (listings: GasListing[], copiesUpdated: boolean) => void;
   onCancel?: () => void;
 }) {
+  // A new accessory can go to several branches at once (one copy each); an edit moves one copy.
+  const [branchIds, setBranchIds] = useState<string[]>([]);
+  const [everywhere, setEverywhere] = useState(false);
   const [title, setTitle] = useState(existing?.title ?? '');
   const [category, setCategory] = useState<AccessoryCategory>(existing?.accessoryCategory ?? 'REGULATOR');
   const [brand, setBrand] = useState(existing?.brand ?? '');
@@ -77,10 +85,17 @@ export function AccessoryForm({
         specs: cleanSpecs,
         imageKeys: extras.map((p) => p.key),
         ...(main?.key ? { imageKey: main.key } : main ? {} : { imageKey: null }),
-        ...(branchId ? { branchId } : {})
+        ...(existing ? (branchId ? { branchId } : {}) : branchIds.length ? { branchIds } : {})
       };
-      const saved = existing ? await vendorApi.updateAccessory(existing.id, payload) : await vendorApi.createAccessory(payload);
-      onSaved(saved);
+      if (!existing && branches.length > 1 && branchIds.length === 0) {
+        setSaving(false);
+        return setError('Choose at least one branch.');
+      }
+      const applyToCopies = !!existing && copies > 0 && everywhere;
+      const saved = existing
+        ? [await vendorApi.updateAccessory(existing.id, { ...payload, ...(applyToCopies ? { applyToCopies: true } : {}) })]
+        : await vendorApi.createAccessory(payload);
+      onSaved(saved, applyToCopies);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the accessory.');
     } finally {
@@ -90,7 +105,16 @@ export function AccessoryForm({
 
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
-      {branches.length > 1 && (
+      {!existing && branches.length > 1 && (
+        <BranchMultiPicker
+          branches={branches}
+          value={branchIds}
+          onChange={setBranchIds}
+          label="Sell at"
+          hint="Each branch gets its own copy, so stock and price can differ between branches."
+        />
+      )}
+      {existing && branches.length > 1 && (
         <div>
           <label htmlFor="acc-branch" className="mb-2 block text-sm font-medium text-foreground">
             Branch
@@ -246,6 +270,16 @@ export function AccessoryForm({
           <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <div>{error}</div>
         </div>
+      )}
+
+      {existing && copies > 0 && (
+        <label className="flex items-start gap-2 text-sm text-foreground">
+          <input type="checkbox" className="mt-1" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} />
+          <span>
+            Also apply these changes at the other {copies === 1 ? 'branch' : `${copies} branches`} selling this product
+            <span className="block text-xs text-muted-foreground">Stock and which branch it is at stay as they are there.</span>
+          </span>
+        </label>
       )}
 
       <div className="flex gap-2">

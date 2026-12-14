@@ -23,6 +23,19 @@ import {
   riderPayFor,
   shortId
 } from '../lib/dispatch';
+import {
+  DIRECT_CLAIM_WHERE,
+  NegotiationError,
+  claimableDirectly,
+  lockAfterDirectClaim,
+  maxFareOf,
+  poolBidding,
+  riderOffer,
+  riderOffers,
+  riderRespond,
+  riderWithdraw,
+  startNegotiation
+} from '../lib/deliveryNegotiation';
 
 const router = Router();
 
@@ -257,7 +270,7 @@ router.get(
     const activeJob = approved
       ? await prisma.order.findFirst({
           where: { riderId: profile.id, status: { in: RIDER_ACTIVE_STATUSES } },
-          select: { id: true, status: true }
+          select: { id: true, status: true, fareStatus: true, agreedFare: true, topUpDueAt: true }
         })
       : null;
     const base = { online: profile.isOnline, approved, activeJob };
@@ -275,6 +288,14 @@ router.get(
           quantity: true,
           deliveryAddress: true,
           deliveryFee: true,
+          fareMode: true,
+          fareStatus: true,
+          autoAcceptFare: true,
+          customerFare: true,
+          paidFare: true,
+          deliveryPricing: true,
+          deliveryDistanceKm: true,
+          negotiationExpiresAt: true,
           poolEnteredAt: true,
           createdAt: true,
           vendor: { select: { businessName: true, businessAddress: true } },
@@ -287,7 +308,13 @@ router.get(
     ]);
 
     const here = profile.lat != null && profile.lng != null ? { lat: profile.lat, lng: profile.lng } : null;
+    const bidding = await poolBidding(
+      orders.filter((o) => o.fareStatus === 'NEGOTIATING').map((o) => o.id),
+      profile.id
+    );
     const jobs = orders.map((o) => {
+      const fare = o.fareStatus === 'NEGOTIATING' ? (o.customerFare ?? o.deliveryFee) : (o.paidFare ?? o.deliveryFee);
+      const negotiating = o.fareStatus === 'NEGOTIATING';
       const pickup = o.branch?.lat != null && o.branch?.lng != null ? { lat: o.branch.lat, lng: o.branch.lng } : null;
       return {
         id: o.id,
@@ -301,7 +328,19 @@ router.get(
         deliveryAddress: o.deliveryAddress,
         cylinderSize: o.cylinderSize,
         quantity: o.quantity,
-        riderPay: riderPayFor(o.deliveryFee, settings.riderSharePercent),
+        riderPay: riderPayFor(fare, settings.riderSharePercent),
+        // Open bidding (lib/deliveryNegotiation.ts). fare = what the customer offers; riders earn riderSharePercent of it.
+        fare,
+        riderSharePercent: settings.riderSharePercent,
+        fareMode: o.fareMode,
+        negotiating,
+        // How this rider takes the job: CLAIM (straight away), AUTO_LOCK (accepting the fare takes it), OFFER_REQUIRED.
+        takeMode: claimableDirectly(o),
+        maxFare: negotiating ? maxFareOf(o) : null,
+        tripKm: o.deliveryDistanceKm,
+        negotiationEndsAt: negotiating ? o.negotiationExpiresAt : null,
+        myOffer: bidding.get(o.id)?.myOffer ?? null,
+        countersLeft: bidding.get(o.id)?.countersLeft ?? 0,
         distanceKm: here && pickup ? Math.round(haversineKm(here, pickup) * 10) / 10 : null,
         waitingSince: o.poolEnteredAt ?? o.createdAt
       };
@@ -329,12 +368,38 @@ router.post(
 
     const id = req.params.id;
     const reviewer = await isReviewer(req.user!.sub);
+
+    // Open bidding: a negotiated job is taken by accepting the customer's fare (auto-accept) or by an offer.
+    const fareState = await prisma.order.findUnique({ where: { id }, select: { fareMode: true, fareStatus: true, autoAcceptFare: true } });
+    const take = fareState ? claimableDirectly(fareState) : 'CLAIM';
+    if (take === 'OFFER_REQUIRED') {
+      return res.status(409).json({ error: 'The customer is choosing their rider. Make an offer on this job (update the app if you cannot).', code: 'OFFER_REQUIRED' });
+    }
+    if (take === 'AUTO_LOCK') {
+      try {
+        await riderOffer(id, { id: profile.id, userId: req.user!.sub, reviewer });
+      } catch (err) {
+        if (err instanceof NegotiationError) return res.status(err.status).json({ error: err.message, code: err.code });
+        throw err;
+      }
+      const taken = await prisma.order.findFirst({
+        where: { id, riderId: profile.id },
+        include: {
+          consumer: { select: { id: true, name: true, phone: true } },
+          vendor: { select: { businessName: true, businessAddress: true, phone: true } },
+          branch: { select: { name: true, address: true, phone: true, lat: true, lng: true } }
+        }
+      });
+      if (!taken) return res.status(409).json({ error: 'This job has already been taken', code: 'JOB_TAKEN' });
+      return res.json({ order: hidePin(taken) });
+    }
+
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM rider_profiles WHERE id = ${profile.id} FOR UPDATE`;
       const busy = await tx.order.count({ where: { riderId: profile.id, status: { in: RIDER_ACTIVE_STATUSES } } });
       if (busy > 0) return 'BUSY' as const;
       const { count } = await tx.order.updateMany({
-        where: { id, ...POOL_WHERE, ...notOwn(req.user!.sub), AND: [riderJobFilter(reviewer)] },
+        where: { id, ...POOL_WHERE, ...notOwn(req.user!.sub), AND: [riderJobFilter(reviewer), DIRECT_CLAIM_WHERE] },
         data: { riderId: profile.id, assignedAt: new Date() }
       });
       return count > 0 ? ('CLAIMED' as const) : ('GONE' as const);
@@ -346,6 +411,7 @@ router.post(
     if (outcome === 'GONE') {
       return res.status(409).json({ error: 'This job has already been taken', code: 'JOB_TAKEN' });
     }
+    if (fareState?.fareStatus === 'EXPIRED') await lockAfterDirectClaim(id);
 
     const order = (await prisma.order.findUnique({
       where: { id },
@@ -380,6 +446,7 @@ router.post(
     if (count === 0) {
       return res.status(409).json({ error: 'Only a job you have not picked up yet can be given back', code: 'CANNOT_RELEASE' });
     }
+    await startNegotiation(req.params.id, 'RELEASED');
     const order = await prisma.order.findUnique({ where: { id: req.params.id }, select: { id: true, consumerId: true } });
     if (order) {
       await notifyUsers(
@@ -423,9 +490,12 @@ router.patch(
     const target = result.data.status;
     const order = await prisma.order.findFirst({
       where: { id, riderId: profile.id },
-      select: { id: true, status: true, consumerId: true, deliveryPin: true, pinLockedUntil: true }
+      select: { id: true, status: true, consumerId: true, deliveryPin: true, pinLockedUntil: true, fareStatus: true }
     });
     if (!order) return res.status(404).json({ error: 'Order not found' });
+    if (target === 'OUT_FOR_DELIVERY' && order.fareStatus === 'AWAITING_TOPUP') {
+      return res.status(409).json({ error: 'Wait for the customer to pay the agreed fare before you collect', code: 'TOPUP_PENDING' });
+    }
     if (order.status !== REQUIRED_CURRENT_STATUS[target]) {
       return res.status(409).json({
         error: `This order can't be marked ${label(target)} while it is ${label(order.status)}`,
@@ -466,6 +536,7 @@ router.patch(
 
     // Compare-and-set so two quick taps (or an admin reassigning at the same moment) can't both apply.
     const { count } = await prisma.order.updateMany({
+      // (An order this rider holds never goes back to AWAITING_TOPUP: that state is only entered with no rider.)
       where: { id, riderId: profile.id, status: REQUIRED_CURRENT_STATUS[target] },
       data:
         target === 'DELIVERED'
@@ -491,6 +562,80 @@ router.patch(
 
     const updated = await prisma.order.findUnique({ where: { id } });
     return res.json({ order: updated && hidePin(updated) });
+  })
+);
+
+// ── Open bidding (lib/deliveryNegotiation.ts) ───────────────────────────────
+
+const offerSchema = z.object({ amount: z.number().int().positive().optional() });
+
+function negotiationFail(res: Response, err: unknown) {
+  if (err instanceof NegotiationError) return res.status(err.status).json({ error: err.message, code: err.code });
+  throw err;
+}
+
+/** Answer a job: no amount = accept the customer's fare; an amount = a counteroffer. */
+router.post(
+  '/jobs/:id/offers',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const parsed = offerSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    const profile = await loadApprovedRider(req, res);
+    if (!profile) return;
+    if (!profile.isOnline) return res.status(409).json({ error: 'Go online to take jobs', code: 'GO_ONLINE' });
+    try {
+      const out = await riderOffer(req.params.id, { id: profile.id, userId: req.user!.sub, reviewer: await isReviewer(req.user!.sub) }, parsed.data.amount);
+      return res.status(201).json(out);
+    } catch (err) {
+      return negotiationFail(res, err);
+    }
+  })
+);
+
+/** The rider's offers from the last 24 h, with their outcome. */
+router.get(
+  '/offers',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const profile = await prisma.riderProfile.findUnique({ where: { userId: req.user!.sub }, select: { id: true } });
+    if (!profile) return res.status(404).json({ error: 'Rider profile not found' });
+    return res.json({ offers: await riderOffers(profile.id) });
+  })
+);
+
+/** Accept or decline a customer's counteroffer. */
+router.post(
+  '/offers/:id/:action(accept|decline)',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const profile = await loadApprovedRider(req, res);
+    if (!profile) return;
+    try {
+      const out = await riderRespond(
+        req.params.id,
+        { id: profile.id, userId: req.user!.sub, reviewer: await isReviewer(req.user!.sub) },
+        req.params.action as 'accept' | 'decline'
+      );
+      return res.json(out);
+    } catch (err) {
+      return negotiationFail(res, err);
+    }
+  })
+);
+
+router.post(
+  '/offers/:id/withdraw',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const profile = await loadApprovedRider(req, res);
+    if (!profile) return;
+    try {
+      await riderWithdraw(req.params.id, { id: profile.id, userId: req.user!.sub, reviewer: false });
+      return res.json({ ok: true });
+    } catch (err) {
+      return negotiationFail(res, err);
+    }
   })
 );
 

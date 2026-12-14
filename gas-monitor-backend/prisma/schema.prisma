@@ -141,6 +141,9 @@ model User {
   /// The experience the person last switched into, so the next sign-in opens it.
   /// Validated against the profiles they still hold before it is used.
   lastActiveRole         Role?
+  /// Which business a person who is staff at more than one works in (a VendorStaff id).
+  /// Validated on every request (lib/vendorAccess.ts); anything stale falls back to the first.
+  activeVendorStaffId    String?
   /// Last authenticated request (lib/activity.ts), throttled to one write per 6 hours. Null =
   /// not seen since tracking began (2026-12-02); never counted as inactive.
   lastActiveAt           DateTime?
@@ -188,6 +191,7 @@ model User {
   vendorProfile          VendorProfile?
   riderProfile           RiderProfile?
   branchStaff            BranchStaff[]
+  vendorStaff            VendorStaff[]
   logisticsCompany       LogisticsCompany?
   orders                 Order[]           @relation("ConsumerOrders")
   cylinderProfiles       CylinderProfile[]
@@ -213,8 +217,22 @@ model User {
   referredBy             Referral?         @relation("Referee")
   promoRedemptions       PromoRedemption[]
   reviews                Review[]
+  /// Data framework phase 2 (§4.1): what kind of customer this is, as they told us (optional).
+  customerCategory       CustomerCategory?
+  /// Where they are, as they told us (optional; addresses still hold delivery points).
+  state                  String?
+  lga                    String?
+  city                   String?
+  area                   String?
+  /// How the account came to us: app | web | guest_checkout | admin | invite. Set once.
+  signupChannel          String?
+  /// utm_source / referral / where they heard of us, and the campaign, from the sign-up link. Set once.
+  signupSource           String?
+  signupCampaign         String?
+  household              HouseholdProfile?
 
   @@index([lastActiveAt])
+  @@index([customerCategory])
   @@map("users")
 }
 
@@ -224,6 +242,10 @@ model Address {
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   label       String
   fullAddress String
+  /// Where it is (lib/deliveryPricing.ts prices delivery by distance). Set from the
+  /// device's location or by geocoding the text; null = not known, flat fallback fare.
+  lat         Float?
+  lng         Float?
   isDefault   Boolean  @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -291,6 +313,9 @@ model VendorProfile {
   earnings             Earning[]
   payouts              Payout[]
   branches             Branch[]
+  staffRoles           VendorRole[]
+  staff                VendorStaff[]
+  supportTickets       Ticket[]
 
   @@map("vendor_profiles")
 }
@@ -453,6 +478,7 @@ model RiderProfile {
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
   orders             Order[]           @relation("RiderOrders")
+  deliveryOffers     DeliveryOffer[]
   bankAccount        RiderBankAccount?
   earnings           RiderEarning[]
   reviews            Review[]
@@ -514,19 +540,21 @@ model FleetInvite {
 /// migration, which Prisma cannot express).
 model Branch {
   services        ServiceListing[]
-  id              String           @id @default(uuid())
+  id              String                 @id @default(uuid())
   vendorId        String
-  vendor          VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  vendor          VendorProfile          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
   name            String
   address         String
   /// Nullable because legacy vendors may have no state/city (see VendorProfile).
   state           String?
   city            String?
+  /// Local government area (data framework §9.2), optional.
+  lga             String?
   lat             Float?
   lng             Float?
   phone           String
-  isMain          Boolean          @default(false)
-  isActive        Boolean          @default(true)
+  isMain          Boolean                @default(false)
+  isActive        Boolean                @default(true)
   /// Set by an admin: the vendor cannot sell from, reopen or promote the branch
   /// until an operator restores it. Distinct from `isActive`, which the vendor controls.
   suspendedAt     DateTime?
@@ -534,18 +562,24 @@ model Branch {
   /// Weekly hours, Lagos time (lib/openingHours.ts). Null = open all day.
   openingHours    Json?
   /// The vendor's (or manager's) "pause orders" switch. Wins over the hours.
-  acceptingOrders Boolean          @default(true)
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  acceptingOrders Boolean                @default(true)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
   listings        GasListing[]
   orders          Order[]
   staff           BranchStaff[]
+  staffAccess     VendorStaffBranch[]
+  serviceLinks    ServiceListingBranch[]
+  serviceRequests ServiceRequest[]
 
   @@index([vendorId])
   @@index([state, city])
   @@map("branches")
 }
 
+/// LEGACY: read and written by nothing since migration 20261213000000_vendor_staff_roles,
+/// which copied every row into VendorStaff. Kept for one release so the copy can be
+/// checked, then dropped.
 /// A branch manager's access to one branch. Created as an invite by the vendor
 /// (INVITED, keyed by email) and claimed when a BRANCH_MANAGER account with that
 /// verified email signs in — email verification is the proof of ownership, so
@@ -572,6 +606,71 @@ model BranchStaff {
   @@unique([branchId, email])
   @@index([userId])
   @@map("branch_staff")
+}
+
+/// A role a business gives its staff: a named set of permissions (keys from
+/// VENDOR_PERMISSIONS in lib/vendorAccess.ts). Each business gets copies of the presets
+/// on first use, then edits or copies them. Archived, never deleted. Live names are
+/// unique per business (partial unique index, migration SQL only).
+model VendorRole {
+  id          String        @id @default(uuid())
+  vendorId    String
+  vendor      VendorProfile @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  permissions String[]
+  /// The preset this role started from (BRANCH_MANAGER, STORE_KEEPER, ...); null = made by the owner.
+  presetKey   String?
+  archivedAt  DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  staff       VendorStaff[]
+
+  @@index([vendorId])
+  @@map("vendor_roles")
+}
+
+/// One person's access to one business: a role (what they may do) and a scope (every
+/// branch, or the branches in VendorStaffBranch). The owner invites by email with a
+/// one-time link (only its hash is stored); claimed on accept, or by the same verified
+/// email. Staff never see the customer's name or email. Revoked rows stay as history.
+model VendorStaff {
+  id          String              @id @default(uuid())
+  vendorId    String
+  vendor      VendorProfile       @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  /// Lower-cased invite target.
+  email       String
+  userId      String?
+  user        User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roleId      String
+  role        VendorRole          @relation(fields: [roleId], references: [id])
+  /// True = every branch of the business, including ones opened later.
+  allBranches Boolean             @default(false)
+  status      StaffStatus         @default(INVITED)
+  tokenHash   String?             @unique
+  /// Unclaimed invites stop working after this; ignored once ACTIVE.
+  expiresAt   DateTime
+  invitedById String?
+  revokedAt   DateTime?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  branches    VendorStaffBranch[]
+
+  @@unique([vendorId, email])
+  @@index([userId])
+  @@index([roleId])
+  @@map("vendor_staff")
+}
+
+model VendorStaffBranch {
+  staffId  String
+  staff    VendorStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  branchId String
+  branch   Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([staffId, branchId])
+  @@index([branchId])
+  @@map("vendor_staff_branches")
 }
 
 enum StaffStatus {
@@ -635,6 +734,9 @@ model GasListing {
   /// the migration backfills existing rows to the vendor's main branch.
   branchId          String?
   branch            Branch?            @relation(fields: [branchId], references: [id])
+  /// Copies of one product made for several branches at once share this id (each copy keeps
+  /// its own stock and price). "Apply to all branches" edits the whole group. Null = alone.
+  copyGroupId       String?
   createdAt         DateTime           @default(now())
   updatedAt         DateTime           @updatedAt
   orders            Order[]
@@ -644,6 +746,7 @@ model GasListing {
   productReviews    ProductReview[]
 
   @@index([branchId])
+  @@index([copyGroupId])
   @@index([kind, accessoryCategory])
   @@map("gas_listings")
 }
@@ -681,18 +784,18 @@ model CylinderProfile {
 }
 
 model Order {
-  id                     String               @id @default(uuid())
+  id                     String                     @id @default(uuid())
   consumerId             String
-  consumer               User                 @relation("ConsumerOrders", fields: [consumerId], references: [id])
+  consumer               User                       @relation("ConsumerOrders", fields: [consumerId], references: [id])
   vendorId               String?
-  vendor                 VendorProfile?       @relation("VendorOrders", fields: [vendorId], references: [id])
+  vendor                 VendorProfile?             @relation("VendorOrders", fields: [vendorId], references: [id])
   /// Fulfilling branch. Derived server-side from the listing, never from the client.
   branchId               String?
-  branch                 Branch?              @relation(fields: [branchId], references: [id])
+  branch                 Branch?                    @relation(fields: [branchId], references: [id])
   listingId              String?
-  listing                GasListing?          @relation(fields: [listingId], references: [id])
+  listing                GasListing?                @relation(fields: [listingId], references: [id])
   riderId                String?
-  rider                  RiderProfile?        @relation("RiderOrders", fields: [riderId], references: [id])
+  rider                  RiderProfile?              @relation("RiderOrders", fields: [riderId], references: [id])
   /// Set when a rider is assigned, cleared if unassigned. Distinct from
   /// createdAt/updatedAt so "how long has this sat unassigned" is answerable.
   assignedAt             DateTime?
@@ -703,27 +806,33 @@ model Order {
   quantity               Int
   totalAmount            Float
   deliveryAddress        String
-  status                 OrderStatus          @default(PENDING)
+  /// Delivery destination and the fare rules applied (lib/deliveryPricing.ts), frozen at checkout.
+  deliveryLat            Float?
+  deliveryLng            Float?
+  deliveryDistanceKm     Float?
+  deliveryMinFare        Float?
+  deliveryPricing        Json?
+  status                 OrderStatus                @default(PENDING)
   /// Gateway the order was started with: PAYSTACK or MYIMO. `paystackRef` /
   /// `paystackStatus` hold that gateway's reference and status either way
   /// (column names predate MyIMO Pay and are kept to avoid a rename).
-  paymentProvider        String               @default("PAYSTACK")
-  paystackRef            String?              @unique
+  paymentProvider        String                     @default("PAYSTACK")
+  paystackRef            String?                    @unique
   paystackStatus         String?
   /// The flat delivery fee inside `totalAmount`, frozen at pricing time. It goes
   /// to the platform (and the rider's cut of it), never to the vendor. 0 on orders
   /// placed before this column existed, which keep the old all-to-vendor maths.
-  deliveryFee            Float                @default(0)
+  deliveryFee            Float                      @default(0)
   /// True when the gateway paid the vendor's share out of this payment (split
   /// settlement). `vendorSplitAmount` is exactly what was sent, in naira.
-  vendorSettledByGateway Boolean              @default(false)
+  vendorSettledByGateway Boolean                    @default(false)
   vendorSplitAmount      Float?
   riderEarning           RiderEarning?
   /// 4 digits the customer gives the rider at the door; DELIVERED needs it.
   /// Only ever returned to the customer (and emailed to them on payment).
   deliveryPin            String?
   /// Wrong PIN tries since the last lock; 5 locks the order for 15 minutes.
-  pinAttempts            Int                  @default(0)
+  pinAttempts            Int                        @default(0)
   pinLockedUntil         DateTime?
   /// Lifecycle timestamps. `poolEnteredAt` is the latest time the order
   /// started waiting for a rider (vendor accept, rider release, admin unassign).
@@ -739,12 +848,12 @@ model Order {
   orderAlerts            OrderAlert[]
   /// Discount inside `totalAmount` (promo code and/or a free delivery), funded by 4FG:
   /// the vendor earns on the full gas price (lib/earnings.ts adds it back).
-  discountAmount         Float                @default(0)
+  discountAmount         Float                      @default(0)
   /// True when a referral free-delivery credit paid the delivery fee on this order.
-  freeDeliveryUsed       Boolean              @default(false)
+  freeDeliveryUsed       Boolean                    @default(false)
   /// Accessory orders: true once the quantity was taken off the listing's stock (on payment),
   /// so a cancellation puts it back exactly once (lib/accessories.ts).
-  stockDeducted          Boolean              @default(false)
+  stockDeducted          Boolean                    @default(false)
   /// The lines of a cart order (one supplier branch). Orders placed before carts have none:
   /// their single line is listingId + cylinderSize + quantity, as before.
   items                  OrderItem[]
@@ -753,8 +862,25 @@ model Order {
   review                 Review?
   messages               OrderMessage[]
   dispatchSuggestions    DispatchSuggestion[]
-  createdAt              DateTime             @default(now())
-  updatedAt              DateTime             @updatedAt
+  /// Open bidding (lib/deliveryNegotiation.ts). FIXED = first rider to accept takes it at the paid fee
+  /// (platform orders, guest-less legacy, bidding switched off). OFFER = the customer named a fare;
+  /// OPEN = riders name their price. The customer paid `paidFare` at checkout (+ any top-ups);
+  /// `customerFare` is what riders are currently offered; `agreedFare` the fare locked with one rider.
+  fareMode               DeliveryFareMode           @default(FIXED)
+  fareStatus             DeliveryFareStatus?
+  customerFare           Float?
+  paidFare               Float?
+  agreedFare             Float?
+  /// The first rider to accept the customer's fare gets the job (no choosing). Old apps rely on it.
+  autoAcceptFare         Boolean                    @default(true)
+  negotiationExpiresAt   DateTime?
+  topUpDueAt             DateTime?
+  fareLockedAt           DateTime?
+  deliveryOffers         DeliveryOffer[]
+  fareEvents             DeliveryNegotiationEvent[]
+  deliveryTopUps         DeliveryTopUp[]
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @updatedAt
 
   @@index([branchId])
   @@index([status, riderId])
@@ -810,53 +936,193 @@ model AdminUser {
 }
 
 model PlatformSettings {
-  id                              String   @id @default("singleton")
-  maintenanceMode                 Boolean  @default(false)
-  allowVendorSignups              Boolean  @default(true)
-  supportEmail                    String?
-  platformFeePercent              Float    @default(0)
+  id                               String   @id @default("singleton")
+  maintenanceMode                  Boolean  @default(false)
+  allowVendorSignups               Boolean  @default(true)
+  supportEmail                     String?
+  platformFeePercent               Float    @default(0)
   /// 4FG Monitor, sold by 4First direct. Whole naira. The backend prices
   /// monitor orders from these; the web only displays them.
-  monitorUnitPrice                Int      @default(45000)
-  monitorDeliveryFee              Int      @default(2000)
-  monitorMinQuantity              Int      @default(10)
+  monitorUnitPrice                 Int      @default(45000)
+  monitorDeliveryFee               Int      @default(2000)
+  monitorMinQuantity               Int      @default(10)
   /// Mobile version gate. Below `minAppVersion` the app is blocked until updated;
   /// below `latestAppVersion` it only asks. x.y.z, compared by number.
-  minAppVersion                   String   @default("1.0.0")
-  latestAppVersion                String   @default("1.0.0")
-  storeUrlAndroid                 String   @default("https://play.google.com/store/apps/details?id=com.fourfirsttechnologies.gasmonitor")
-  storeUrlIos                     String   @default("")
+  minAppVersion                    String   @default("1.0.0")
+  latestAppVersion                 String   @default("1.0.0")
+  storeUrlAndroid                  String   @default("https://play.google.com/store/apps/details?id=com.fourfirsttechnologies.gasmonitor")
+  storeUrlIos                      String   @default("")
   /// "What's new" shown in the app's update prompt: plain text, one line per
   /// point (a leading "- " makes a bullet). The first line is the short summary.
   /// Empty = the app shows its built-in wording.
-  updateNotes                     String   @default("")
+  updateNotes                      String   @default("")
   /// Share of the flat delivery fee paid to the rider who delivers the order.
   /// The platform keeps the rest. A placeholder until the business sets it.
-  riderSharePercent               Float    @default(70)
+  riderSharePercent                Float    @default(70)
   /// Where riders collect platform (4FG Monitor) orders, which have no branch.
-  platformPickupAddress           String   @default("")
+  platformPickupAddress            String   @default("")
   /// Dispatch watcher thresholds (lib/dispatchWatcher.ts). Placeholders.
-  dispatchNotifyAfterMin          Int      @default(2)
-  dispatchAssignAfterMin          Int      @default(15)
-  dispatchCancelAfterMin          Int      @default(45)
-  dispatchRadiusKm                Float    @default(10)
-  dispatchVendorStallMin          Int      @default(15)
-  dispatchDeliveryStallMin        Int      @default(120)
+  dispatchNotifyAfterMin           Int      @default(2)
+  dispatchAssignAfterMin           Int      @default(15)
+  dispatchCancelAfterMin           Int      @default(45)
+  dispatchRadiusKm                 Float    @default(10)
+  dispatchVendorStallMin           Int      @default(15)
+  dispatchDeliveryStallMin         Int      @default(120)
   /// Vendor escalation for paid orders not yet accepted (lib/vendorEscalation.ts). Minutes
   /// after payment: a reminder, then an urgent alert, then the order is cancelled and a
   /// refund ticket opened. 0 turns that step off. Placeholders until the business sets them.
-  vendorReminderAfterMin          Int      @default(5)
-  vendorUrgentAfterMin            Int      @default(10)
-  vendorAutoCancelAfterMin        Int      @default(30)
+  vendorReminderAfterMin           Int      @default(5)
+  vendorUrgentAfterMin             Int      @default(10)
+  vendorAutoCancelAfterMin         Int      @default(30)
   /// Subscription billing (lib/subscriptions.ts). Free trial on a business's first plan
   /// (0 = none), and how long a failed renewal stays visible. Placeholders.
-  subscriptionTrialDays           Int      @default(14)
-  subscriptionGraceDays           Int      @default(7)
+  subscriptionTrialDays            Int      @default(14)
+  subscriptionGraceDays            Int      @default(7)
   /// Platform's cut of a service call-out fee, the one part of a service paid in the app.
-  serviceCalloutCommissionPercent Float    @default(7)
-  updatedAt                       DateTime @updatedAt
+  serviceCalloutCommissionPercent  Float    @default(7)
+  /// Delivery fares (lib/deliveryPricing.ts). The default rule; a DeliveryZone for the
+  /// pickup's state (or state + city) overrides base, per-km and minimum. Placeholders.
+  deliveryBaseFare                 Int      @default(1000)
+  deliveryPerKmFare                Int      @default(150)
+  deliveryMinFare                  Int      @default(2000)
+  /// Charged when the destination's location is unknown (old app builds, addresses not found).
+  deliveryFallbackFare             Int      @default(2000)
+  /// Straight-line distance × this ≈ road distance.
+  deliveryRoadFactor               Float    @default(1.3)
+  /// Recommended fare = minimum × (1 + uplift %).
+  deliveryRecommendedUpliftPercent Int      @default(25)
+  /// No fare may exceed minimum × this (protects free-delivery credits and customers).
+  deliveryMaxFareMultiplier        Float    @default(3)
+  /// Fares are rounded up to a multiple of this many naira.
+  deliveryRoundTo                  Int      @default(50)
+  /// Farthest delivery accepted, in km (0 = no limit).
+  deliveryMaxDistanceKm            Float    @default(60)
+  /// Open bidding: off until switched on in admin; when off every order is FIXED.
+  deliveryBiddingEnabled           Boolean  @default(false)
+  /// How long a rider's offer (or a customer counter) stays open, in seconds.
+  deliveryOfferTtlSec              Int      @default(120)
+  /// How long an order may be negotiated before any rider can take it at the paid fare, in minutes.
+  deliveryNegotiationWindowMin     Int      @default(10)
+  /// Counteroffers each rider may make on one order.
+  deliveryMaxCounterRounds         Int      @default(3)
+  /// Time the customer has to pay a top-up once they accept a higher fare, in seconds.
+  deliveryTopUpWindowSec           Int      @default(300)
+  updatedAt                        DateTime @updatedAt
 
   @@map("platform_settings")
+}
+
+/// A delivery-fare rule for the pickup's state, or one city in it (the more specific wins).
+/// Missing fields fall back to PlatformSettings. Edited in admin Settings → Delivery pricing.
+model DeliveryZone {
+  id        String   @id @default(uuid())
+  name      String
+  state     String
+  /// Null = the whole state.
+  city      String?
+  baseFare  Int?
+  perKmFare Int?
+  minFare   Int?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([state, city])
+  @@map("delivery_zones")
+}
+
+enum DeliveryFareMode {
+  FIXED
+  OFFER
+  OPEN
+}
+
+enum DeliveryFareStatus {
+  NEGOTIATING
+  AWAITING_TOPUP
+  LOCKED
+  EXPIRED
+}
+
+enum DeliveryOfferKind {
+  ACCEPT_CUSTOMER_FARE
+  RIDER_COUNTER
+  CUSTOMER_COUNTER
+}
+
+enum DeliveryOfferStatus {
+  OPEN
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  WITHDRAWN
+  SUPERSEDED
+}
+
+enum DeliveryTopUpStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+/// A fare on the table between one rider and the customer. At most one OPEN per order + rider
+/// (partial unique index in the migration SQL). A customer counter is addressed to one rider.
+model DeliveryOffer {
+  id          String              @id @default(uuid())
+  orderId     String
+  order       Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  riderId     String
+  rider       RiderProfile        @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  kind        DeliveryOfferKind
+  status      DeliveryOfferStatus @default(OPEN)
+  amount      Float
+  /// 1 for the rider's first offer, +1 for each counter in the exchange.
+  round       Int                 @default(1)
+  expiresAt   DateTime
+  respondedAt DateTime?
+  createdAt   DateTime            @default(now())
+
+  @@index([orderId, status])
+  @@index([riderId, status])
+  @@map("delivery_offers")
+}
+
+/// The negotiation history of an order, append-only.
+model DeliveryNegotiationEvent {
+  id        String   @id @default(uuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// CUSTOMER | RIDER | SYSTEM | ADMIN
+  actor     String
+  riderId   String?
+  /// OFFERED, COUNTERED, ACCEPTED, DECLINED, WITHDRAWN, EXPIRED, FARE_RAISED, LOCKED, TOPUP_STARTED, TOPUP_PAID, TOPUP_LAPSED, WINDOW_CLOSED, RELEASED
+  type      String
+  amount    Float?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("delivery_negotiation_events")
+}
+
+/// The difference the customer pays when they agree a fare above what they paid at checkout.
+/// Reference DLV-<uuid>, confirmed by client verify, the Paystack webhook or the reconcile pass.
+model DeliveryTopUp {
+  id              String              @id @default(uuid())
+  orderId         String
+  order           Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  offerId         String?
+  amount          Float
+  status          DeliveryTopUpStatus @default(PENDING)
+  paymentProvider String
+  reference       String              @unique
+  gatewayStatus   String?
+  paidAt          DateTime?
+  createdAt       DateTime            @default(now())
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("delivery_top_ups")
 }
 
 enum BroadcastAudience {
@@ -1014,6 +1280,18 @@ enum AuditAction {
   VENDOR_BILLING_CHANGED
   FEATURED_CHANGED
   BANNER_CHANGED
+  /// Data intelligence: a full event collection was started, or figures were exported.
+  DATA_COLLECTED
+  DATA_EXPORTED
+  /// Data framework phase 2 registers.
+  CYLINDER_CHANGED
+  DEVICE_RECORD_CHANGED
+  SAFETY_INCIDENT_CHANGED
+  REFILL_DISPUTE_CHANGED
+  /// Data framework phase 3 (market intelligence).
+  MARKET_DATA_CHANGED
+  /// Data framework phase 4: a forecast run was started by hand.
+  FORECASTS_RUN
 }
 
 enum DispatchAction {
@@ -1240,6 +1518,11 @@ enum TicketCategory {
   ACCOUNT
   VENDOR
   DEVICE
+  /// Data framework §15: measurement concern, accessory, service provider, safety.
+  MEASUREMENT
+  ACCESSORY
+  SERVICE
+  SAFETY
   OTHER
 }
 
@@ -1247,6 +1530,8 @@ enum TicketChannel {
   WEB_FORM
   EMAIL
   ADMIN
+  /// Opened by a business from its dashboard (business support inbox).
+  BUSINESS
 }
 
 enum TicketAuthor {
@@ -1270,6 +1555,12 @@ model Ticket {
   requester       User?           @relation("TicketRequester", fields: [requesterId], references: [id], onDelete: SetNull)
   orderId         String?
   order           Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// The business this ticket is from (business support inbox, channel BUSINESS): the owner
+  /// and staff with "Contact 4FG support" see and answer it in their dashboard.
+  vendorId        String?
+  vendor          VendorProfile?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  /// Who opened it, in what capacity: "Owner" or the staff role's name, copied at the time.
+  openedByRole    String?
   /// Admin snapshot, not a relation: the env root admin has no row.
   assigneeId      String?
   assigneeName    String?
@@ -1287,6 +1578,7 @@ model Ticket {
 
   @@index([status, lastMessageAt])
   @@index([assigneeId])
+  @@index([vendorId, lastMessageAt])
   @@map("tickets")
 }
 
@@ -1704,42 +1996,50 @@ enum DeviceRole {
 
 model Device {
   /// Factory-assigned id printed on the unit (e.g. FG-2024-0047). Never reused.
-  id            String               @id
+  id             String               @id
   /// sha256 of the device's MQTT secret. The secret is 32 random bytes, so a fast hash is enough.
-  secretHash    String
+  secretHash     String
   /// sha256 of the short claim code printed on the unit; cleared once claimed.
-  claimCodeHash String?
-  ownerId       String?
-  owner         User?                @relation("DeviceOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  cylinderId    String?
-  cylinder      CylinderProfile?     @relation(fields: [cylinderId], references: [id], onDelete: SetNull)
-  nickname      String?
+  claimCodeHash  String?
+  ownerId        String?
+  owner          User?                @relation("DeviceOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  cylinderId     String?
+  cylinder       CylinderProfile?     @relation(fields: [cylinderId], references: [id], onDelete: SetNull)
+  nickname       String?
   /// Empty weight of the cylinder on the platform (the stamped TW), entered or learned.
-  emptyWeightKg Float?
+  emptyWeightKg  Float?
   /// Factory calibration version the device reported last.
-  platformCal   Int                  @default(1)
-  fw            String?
-  hwRev         String?
-  imei          String?
-  iccid         String?
-  provisionedAt DateTime             @default(now())
-  claimedAt     DateTime?
+  platformCal    Int                  @default(1)
+  fw             String?
+  hwRev          String?
+  /// Factory records (data framework §5.1), entered by Operations.
+  serialNumber   String?              @unique
+  batch          String?
+  manufacturedAt DateTime?
+  soldAt         DateTime?
+  warrantyUntil  DateTime?
+  imei           String?
+  iccid          String?
+  provisionedAt  DateTime             @default(now())
+  claimedAt      DateTime?
   /// Set to cut the device off at the broker.
-  revokedAt     DateTime?
+  revokedAt      DateTime?
   /// Low-gas alert thresholds the owner sets. LOW fires when ANY configured one is met.
-  lowPercent    Float                @default(20)
-  lowKg         Float?
-  lowDays       Float?
-  createdAt     DateTime             @default(now())
-  updatedAt     DateTime             @updatedAt
-  state         DeviceState?
-  config        DeviceConfig?
-  members       DeviceMember[]
-  readings      DeviceReading[]
-  daily         DeviceReadingDaily[]
-  events        DeviceEvent[]
-  commands      DeviceCommand[]
-  alertStates   DeviceAlertState[]
+  lowPercent     Float                @default(20)
+  lowKg          Float?
+  lowDays        Float?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  state          DeviceState?
+  installations  DeviceInstallation[]
+  calibrations   DeviceCalibration[]
+  config         DeviceConfig?
+  members        DeviceMember[]
+  readings       DeviceReading[]
+  daily          DeviceReadingDaily[]
+  events         DeviceEvent[]
+  commands       DeviceCommand[]
+  alertStates    DeviceAlertState[]
 
   @@index([ownerId])
   @@map("devices")
@@ -2751,12 +3051,15 @@ enum ServiceRequestStatus {
 /// A service a business offers (installation, repairs...). Only the call-out fee is paid in the
 /// app; the work itself is priced and paid on site. Never deleted once requested: deactivate.
 model ServiceListing {
-  id            String           @id @default(uuid())
+  id            String                 @id @default(uuid())
   vendorId      String
-  vendor        VendorProfile    @relation(fields: [vendorId], references: [id], onDelete: Cascade)
-  /// Where the provider sets out from; null = the business's own location.
+  vendor        VendorProfile          @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  /// LEGACY single branch, kept equal to the first of `branches` (null when the service
+  /// covers the whole business) so older readers keep working. The branches are in
+  /// ServiceListingBranch; none = every branch of the business.
   branchId      String?
-  branch        Branch?          @relation(fields: [branchId], references: [id])
+  branch        Branch?                @relation(fields: [branchId], references: [id])
+  branches      ServiceListingBranch[]
   category      ServiceCategory
   title         String
   description   String?
@@ -2765,20 +3068,32 @@ model ServiceListing {
   /// What the work usually costs, as the provider wants it shown ("From ₦5,000", "Quote on visit").
   pricingNote   String?
   /// Cities or areas covered (shown and searched).
-  areas         String[]         @default([])
+  areas         String[]               @default([])
   /// How far the provider travels from the branch, km. Null = no stated limit.
   radiusKm      Float?
   imageKey      String?
-  isActive      Boolean          @default(true)
+  isActive      Boolean                @default(true)
   /// Featured by an admin until this time (lib/featured.ts).
   featuredUntil DateTime?
-  createdAt     DateTime         @default(now())
-  updatedAt     DateTime         @updatedAt
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
   requests      ServiceRequest[]
 
   @@index([vendorId])
   @@index([category, isActive])
   @@map("service_listings")
+}
+
+/// The branches a service is offered from (a service with none covers the whole business).
+model ServiceListingBranch {
+  serviceId String
+  service   ServiceListing @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, branchId])
+  @@index([branchId])
+  @@map("service_listing_branches")
 }
 
 /// A customer's booking of a service visit. Money: the call-out fee; the platform keeps
@@ -2792,6 +3107,10 @@ model ServiceRequest {
   vendor            VendorProfile        @relation(fields: [vendorId], references: [id])
   customerId        String
   customer          User                 @relation(fields: [customerId], references: [id])
+  /// The branch that serves this visit: the service's branch nearest the visit address,
+  /// fixed at booking. Null = the business as a whole (staff on every branch handle it).
+  branchId          String?
+  branch            Branch?              @relation(fields: [branchId], references: [id])
   address           String
   /// What the customer asked for ("Tomorrow morning", a date and time).
   preferredTime     String
@@ -2819,6 +3138,7 @@ model ServiceRequest {
   @@index([vendorId, status])
   @@index([customerId, createdAt])
   @@index([status, createdAt])
+  @@index([branchId])
   @@map("service_requests")
 }
 
@@ -3045,9 +3365,13 @@ model UserActivityLog {
   /// 'app' | 'web' | null when it cannot be told.
   client     String?
   ipAddress  String?
+  /// The business the action was done for (owner or staff on /api/vendor, /api/staff): the
+  /// owner's Team → Activity reads these. Not a relation: the log outlives the business.
+  vendorId   String?
   createdAt  DateTime @default(now())
 
   @@index([createdAt])
+  @@index([vendorId, createdAt])
   @@index([userId, createdAt])
   @@index([action, createdAt])
   @@index([resource, resourceId])
@@ -3078,4 +3402,638 @@ model SignInError {
   @@index([createdAt])
   @@index([provider, platform, createdAt])
   @@map("sign_in_errors")
+}
+
+/// How sure we are of a record (Data Collation Framework §23.2). Never upgrade a value
+/// without the evidence: a device alert is MEASURED, not VERIFIED; a customer's answer is REPORTED.
+enum DataClass {
+  ACTUAL
+  MEASURED
+  VERIFIED
+  REPORTED
+  ESTIMATED
+  PREDICTED
+  EXTERNAL
+  UNVERIFIED
+}
+
+/// One business event in the common structure of the Data Collation Framework §25
+/// (lib/dataEvents.ts has the catalogue of names). Filled by lib/dataCollector.ts from the
+/// records' own lifecycle timestamps, so every code path is covered and a re-run never
+/// duplicates (dedupeKey). Ids only, no names, emails or phones: personal details stay in
+/// their own tables (and go with them on erasure). No foreign keys, so history outlives rows.
+model DataEvent {
+  id             String    @id @default(uuid())
+  name           String
+  schemaVersion  Int       @default(1)
+  occurredAt     DateTime
+  recordedAt     DateTime  @default(now())
+  actorId        String?
+  /// CUSTOMER | VENDOR | STAFF | RIDER | COMPANY | ADMIN | SYSTEM | DEVICE
+  actorType      String
+  customerId     String?
+  deviceId       String?
+  /// order | service_request | payout | rider_earning | user | device | ticket | review
+  entityType     String?
+  entityId       String?
+  /// accounts | gas_marketplace | accessories | services | logistics | payments | devices | support | device_sales
+  sourceModule   String
+  status         String?
+  state          String?
+  city           String?
+  classification DataClass @default(ACTUAL)
+  properties     Json?
+  /// Copied in from records that existed before the collector first ran.
+  backfilled     Boolean   @default(false)
+  dedupeKey      String    @unique
+
+  @@index([name, occurredAt])
+  @@index([customerId, occurredAt])
+  @@index([entityType, entityId])
+  @@index([occurredAt])
+  @@map("data_events")
+}
+
+// ── Data framework phase 2 ─────────────────────────────────────────────────────
+
+enum CustomerCategory {
+  HOUSEHOLD
+  INDIVIDUAL
+  RESTAURANT
+  HOTEL
+  STUDENT_HOSTEL
+  GAS_RETAILER
+  GAS_DISTRIBUTOR
+  COMMERCIAL_KITCHEN
+  HEALTHCARE
+  INDUSTRIAL
+  EDUCATION
+  GOVERNMENT
+  OTHER_BUSINESS
+}
+
+enum CookingFuel {
+  LPG
+  KEROSENE
+  FIREWOOD
+  CHARCOAL
+  ELECTRICITY
+  BIOGAS
+  OTHER
+  NONE
+}
+
+enum PurchaseFrequency {
+  WEEKLY
+  FORTNIGHTLY
+  MONTHLY
+  EVERY_TWO_MONTHS
+  LESS_OFTEN
+}
+
+enum DeliveryPreference {
+  DELIVERY
+  PICKUP
+  EITHER
+}
+
+/// Optional household profile (§4.2), answered by the customer: every value is REPORTED.
+/// Deleted with the account.
+model HouseholdProfile {
+  userId            String              @id
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  householdSize     Int?
+  cylinderCount     Int?
+  cylinderSizesKg   Float[]
+  applianceCount    Int?
+  primaryFuel       CookingFuel?
+  secondaryFuel     CookingFuel?
+  purchaseFrequency PurchaseFrequency?
+  typicalRefillKg   Float?
+  monthlySpendNaira Int?
+  preferredDelivery DeliveryPreference?
+  preferredVendorId String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  @@map("household_profiles")
+}
+
+enum CylinderCondition {
+  GOOD
+  FAIR
+  DAMAGED
+  UNSAFE
+  UNKNOWN
+}
+
+enum CylinderStatus {
+  ACTIVE
+  OUT_OF_SERVICE
+  RETIRED
+}
+
+enum CylinderEventKind {
+  REGISTERED
+  ASSIGNED
+  TRANSFERRED
+  REFILLED
+  INSPECTED
+  MAINTAINED
+  RECERTIFIED
+  DAMAGED
+  REPLACED
+  RETIRED
+}
+
+/// Cylinder register (§6): one row per physical cylinder we can identify. Entered by
+/// Operations; refills seen by a monitor on a linked profile are added automatically.
+model Cylinder {
+  id                String            @id @default(uuid())
+  serialNumber      String?           @unique
+  manufacturer      String?
+  brand             String?
+  model             String?
+  gasType           GasType?
+  capacityKg        Float
+  tareWeightKg      Float?
+  manufacturedAt    DateTime?
+  /// Owner (a customer), the customer's cylinder profile it is, and the business holding it now.
+  ownerId           String?
+  profileId         String?           @unique
+  custodianVendorId String?
+  condition         CylinderCondition @default(UNKNOWN)
+  status            CylinderStatus    @default(ACTIVE)
+  lastInspectedAt   DateTime?
+  nextInspectionDue DateTime?
+  retiredAt         DateTime?
+  notes             String?
+  createdByName     String
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  events            CylinderEvent[]
+
+  @@index([ownerId])
+  @@index([custodianVendorId])
+  @@map("cylinders")
+}
+
+model CylinderEvent {
+  id             String            @id @default(uuid())
+  cylinderId     String
+  cylinder       Cylinder          @relation(fields: [cylinderId], references: [id], onDelete: Cascade)
+  kind           CylinderEventKind
+  occurredAt     DateTime
+  notes          String?
+  /// Inspection or recertification outcome, free text ("passed", "valve replaced").
+  result         String?
+  evidenceUrl    String?
+  classification DataClass         @default(REPORTED)
+  /// ADMIN | DEVICE | SYSTEM, with the admin's name copied at the time.
+  actorType      String
+  actorName      String?
+  orderId        String?
+  deviceId       String?
+  /// Refills found by a monitor are added once each.
+  dedupeKey      String?           @unique
+  createdAt      DateTime          @default(now())
+
+  @@index([cylinderId, occurredAt])
+  @@map("cylinder_events")
+}
+
+enum InstallResult {
+  COMMISSIONED
+  FAILED
+  PENDING
+}
+
+/// A technician installing a monitor (§5.2).
+model DeviceInstallation {
+  id             String        @id @default(uuid())
+  deviceId       String
+  device         Device        @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  customerId     String?
+  cylinderId     String?
+  installedAt    DateTime
+  location       String?
+  state          String?
+  city           String?
+  installerName  String
+  /// [{ item, ok }]
+  checklist      Json?
+  calibrationRef String?
+  result         InstallResult
+  notes          String?
+  recordedByName String
+  createdAt      DateTime      @default(now())
+
+  @@index([deviceId, installedAt])
+  @@map("device_installations")
+}
+
+enum CalibrationResult {
+  PASS
+  FAIL
+}
+
+/// A technician checking a monitor against a reference weight (§5.5). differenceKg = measured − reference.
+model DeviceCalibration {
+  id             String            @id @default(uuid())
+  deviceId       String
+  device         Device            @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  calibratedAt   DateTime
+  technician     String
+  referenceKg    Float
+  measuredKg     Float
+  differenceKg   Float
+  toleranceKg    Float
+  conditions     String?
+  result         CalibrationResult
+  evidenceUrl    String?
+  nextDueAt      DateTime?
+  recordedByName String
+  createdAt      DateTime          @default(now())
+
+  @@index([deviceId, calibratedAt])
+  @@map("device_calibrations")
+}
+
+/// Every change of a monitor's online state (written by a trigger on device_states), for uptime.
+model DeviceStatusChange {
+  id       BigInt   @id @default(autoincrement())
+  deviceId String
+  online   Boolean
+  at       DateTime @default(now())
+
+  @@index([deviceId, at])
+  @@index([at])
+  @@map("device_status_changes")
+}
+
+/// Every price and stock change of a listing (written by a trigger on gas_listings, so no
+/// code path can skip it). kind: created | price | stock (1 in stock, 0 out) | stock_qty.
+model ListingChange {
+  id        BigInt   @id @default(autoincrement())
+  listingId String
+  vendorId  String
+  branchId  String?
+  kind      String
+  oldValue  Float?
+  newValue  Float?
+  changedAt DateTime @default(now())
+
+  @@index([listingId, changedAt])
+  @@index([kind, changedAt])
+  @@map("listing_changes")
+}
+
+enum RefillOutcome {
+  MATCHED
+  SHORT
+  OVER
+  NO_READINGS
+  NOT_COMPARABLE
+}
+
+enum DisputeStatus {
+  NONE
+  OPEN
+  RESOLVED
+}
+
+/// A delivered gas order checked against the customer's monitor (§8.3): weight before the
+/// delivery, after it, and what the order said. MEASURED; a dispute is opened by an admin.
+model RefillVerification {
+  orderId        String        @id
+  deviceId       String
+  customerId     String
+  vendorId       String?
+  declaredKg     Float?
+  beforeKg       Float?
+  afterKg        Float?
+  measuredKg     Float?
+  differenceKg   Float?
+  outcome        RefillOutcome
+  disputeStatus  DisputeStatus @default(NONE)
+  disputeNote    String?
+  resolution     String?
+  resolvedByName String?
+  computedAt     DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([outcome, computedAt])
+  @@index([vendorId])
+  @@map("refill_verifications")
+}
+
+enum SafetyCategory {
+  LEAK_SUSPECTED
+  FIRE
+  EXPLOSION
+  CYLINDER_DAMAGE
+  REGULATOR_FAULT
+  HOSE_FAULT
+  APPLIANCE_FAULT
+  INJURY
+  NEAR_MISS
+  OTHER
+}
+
+enum SafetySeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+/// §16. An alert or a report is never a confirmed incident until someone inspected it:
+/// CONFIRMED / UNCONFIRMED need findings and who inspected.
+enum SafetyStatus {
+  REPORTED
+  UNDER_INVESTIGATION
+  INSPECTED
+  CONFIRMED
+  UNCONFIRMED
+  RESOLVED
+}
+
+enum SafetySource {
+  CUSTOMER
+  BUSINESS
+  DEVICE_ALERT
+  ADMIN
+}
+
+model SafetyIncident {
+  id               String         @id @default(uuid())
+  number           Int            @unique @default(autoincrement())
+  source           SafetySource
+  reporterId       String?
+  vendorId         String?
+  deviceId         String?
+  deviceAlertRef   String?
+  orderId          String?
+  cylinderId       String?
+  category         SafetyCategory
+  description      String
+  equipment        String?
+  location         String?
+  state            String?
+  city             String?
+  reportedSeverity SafetySeverity
+  status           SafetyStatus   @default(REPORTED)
+  assignedToName   String?
+  inspectedBy      String?
+  findings         String?
+  correctiveAction String?
+  evidence         String?
+  resolvedAt       DateTime?
+  followUpAt       DateTime?
+  followUpNotes    String?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([status, createdAt])
+  @@index([reporterId])
+  @@map("safety_incidents")
+}
+
+// ── Data framework phase 3: market intelligence ───────────────────────────────
+
+enum DatasetReliability {
+  HIGH
+  MEDIUM
+  LOW
+  UNKNOWN
+}
+
+/// External dataset register (§18.5). Every outside figure points to one of these, so its
+/// publisher, method, period, coverage and licence travel with it. Entered by Operations.
+model ExternalDataset {
+  id                String             @id @default(uuid())
+  name              String
+  publisher         String
+  originalSource    String?
+  url               String?
+  publishedAt       DateTime?
+  periodStart       DateTime?
+  periodEnd         DateTime?
+  coverage          String
+  populationCovered String?
+  methodology       String?
+  units             String?
+  updateFrequency   String?
+  licence           String?
+  reliability       DatasetReliability @default(UNKNOWN)
+  limitations       String?
+  createdByName     String
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  points            MarketDataPoint[]
+
+  @@map("external_datasets")
+}
+
+/// One figure from a dataset (§18.1–18.4): population, households, LPG adoption, prices…
+/// Always EXTERNAL; the dataset holds its provenance.
+model MarketDataPoint {
+  id        String          @id @default(uuid())
+  datasetId String
+  dataset   ExternalDataset @relation(fields: [datasetId], references: [id], onDelete: Restrict)
+  /// population | households | household_size | lpg_adoption_rate | lpg_users | lpg_kg_per_household_year | lpg_price_per_kg | gas_suppliers | … (free key, lower_snake_case)
+  metric    String
+  /// COUNTRY | STATE | LGA | CITY
+  geoLevel  String
+  /// "Nigeria", "Lagos", "Lagos/Ikeja"
+  geography String
+  value     Float
+  unit      String
+  /// The year (or period label) the figure describes.
+  period    String
+  notes     String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([metric, geography])
+  @@index([datasetId])
+  @@map("market_data_points")
+}
+
+enum MarketSegment {
+  LPG_HOUSEHOLDS
+  COMMERCIAL_LPG
+  RESTAURANTS_HOTELS
+  GAS_RETAILERS
+  GAS_STATIONS
+  DISTRIBUTORS
+  HOSPITALS_INSTITUTIONS
+  INDUSTRIAL
+  ACCESSORIES_CUSTOMERS
+  SERVICE_CUSTOMERS
+  LOGISTICS_CUSTOMERS
+  DEVICE_CUSTOMERS
+}
+
+/// Revenue streams are modelled separately so the same customer's spending is not counted twice (§19.3).
+enum RevenueStream {
+  DEVICE_SALES
+  GAS_MARKETPLACE
+  ACCESSORIES
+  SERVICES
+  LOGISTICS
+  SUBSCRIPTIONS
+}
+
+enum Confidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+/// A TAM/SAM/SOM model for one segment, revenue stream and place (§19). TAM = addressable
+/// units × annual value per unit; SAM = TAM × serviceable share; SOM = SAM × obtainable share.
+/// Each input names a data point or carries a written assumption; no input, no figure.
+model MarketModel {
+  id                String        @id @default(uuid())
+  name              String
+  segment           MarketSegment
+  stream            RevenueStream
+  geoLevel          String
+  geography         String
+  year              Int
+  /// e.g. "LPG-using households", "restaurants"
+  unitLabel         String
+  units             Float
+  unitsPointId      String?
+  unitsAssumption   String?
+  /// Annual ₦ per unit for this stream (e.g. gas bought through a marketplace a year, device price ÷ life)
+  valuePerUnit      Float
+  valuePointId      String?
+  valueAssumption   String?
+  /// 0–1, with why (geography, logistics, supplier coverage, regulation…)
+  serviceableShare  Float
+  serviceableReason String
+  /// 0–1 of SAM, over the horizon, with why (sales capacity, marketing, partners…)
+  obtainableShare   Float
+  obtainableReason  String
+  horizonYears      Int           @default(3)
+  methodology       String?
+  confidence        Confidence    @default(LOW)
+  lastValidatedAt   DateTime?
+  validatedByName   String?
+  createdByName     String
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([segment, stream])
+  @@map("market_models")
+}
+
+enum OpportunityStatus {
+  IDENTIFIED
+  EVALUATING
+  PURSUING
+  WON
+  DROPPED
+}
+
+/// A market opportunity record (§21): where, for whom, why we think so, what to do.
+model MarketOpportunity {
+  id                  String            @id @default(uuid())
+  type                String
+  title               String
+  state               String?
+  location            String?
+  segment             MarketSegment?
+  supportingData      String
+  estimatedDemand     String?
+  estimatedValueNaira Float?
+  confidence          Confidence        @default(LOW)
+  recommendedAction   String
+  responsibleTeam     String?
+  status              OpportunityStatus @default(IDENTIFIED)
+  outcome             String?
+  /// The live signal it came from, if any (lib/marketIntel.ts signals).
+  signalKey           String?
+  createdByName       String
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([status, createdAt])
+  @@map("market_opportunities")
+}
+
+/// Marketing spend (§17), entered by Operations, so acquisition cost rests on real money spent.
+/// sourceKey matches users.signupSource (e.g. "instagram") to attribute sign-ups.
+model MarketingSpend {
+  id            String   @id @default(uuid())
+  channel       String
+  campaignName  String
+  sourceKey     String?
+  campaignKey   String?
+  state         String?
+  periodStart   DateTime
+  periodEnd     DateTime
+  amountNaira   Float
+  leads         Int?
+  notes         String?
+  createdByName String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([periodStart, periodEnd])
+  @@map("marketing_spend")
+}
+
+// ── Data framework phase 4: forecasts ──────────────────────────────────────────
+
+enum PredictionKind {
+  DEPLETION
+  REFILL
+  CHURN
+  STOCKOUT
+  DEMAND_ORDERS
+  DEMAND_SERVICES
+  DEMAND_DELIVERIES
+}
+
+enum PredictionStatus {
+  OPEN
+  RESOLVED
+  EXPIRED
+}
+
+/// One forecast (§22), always PREDICTED, never shown as fact. Kept with the model version,
+/// its inputs and range, and later the actual outcome and the error, so accuracy can be
+/// measured per model version (lib/forecasts.ts).
+model Prediction {
+  id             String           @id @default(uuid())
+  kind           PredictionKind
+  modelVersion   String
+  /// device | customer | listing | state ("all" for the whole country)
+  subjectType    String
+  subjectId      String
+  forecastAt     DateTime         @default(now())
+  /// The window the forecast speaks about.
+  periodStart    DateTime
+  periodEnd      DateTime
+  /// Days (depletion, refill, stockout), probability 0–1 (churn) or a count (demand).
+  predictedValue Float
+  predictedDate  DateTime?
+  lowValue       Float?
+  highValue      Float?
+  confidence     Confidence       @default(LOW)
+  inputs         Json
+  status         PredictionStatus @default(OPEN)
+  actualValue    Float?
+  actualDate     DateTime?
+  /// actual − predicted (days or count); for churn, predicted probability − outcome (0/1).
+  error          Float?
+  resolvedAt     DateTime?
+  dedupeKey      String           @unique
+
+  @@index([kind, status, forecastAt])
+  @@index([subjectType, subjectId])
+  @@map("predictions")
 }

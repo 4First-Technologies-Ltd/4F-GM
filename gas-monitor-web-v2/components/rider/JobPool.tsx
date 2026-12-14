@@ -5,8 +5,11 @@ import { AlertCircle, MapPin, Power, Store } from 'lucide-react';
 import { ApiRequestError, riderApi, type RiderJobsResponse } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
 import { Button } from '@/components/motion/button/base';
+import { JobFareActions } from './JobFareActions';
 
 const POLL_MS = 20_000;
+/** Faster while the rider has an offer out, so the customer's answer shows quickly. */
+const OFFER_POLL_MS = 6_000;
 
 /** Best effort: the pool works without a location, it just can't show distances. */
 function currentPosition(): Promise<{ lat: number; lng: number } | undefined> {
@@ -45,6 +48,8 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
     }
   }, []);
 
+  const offering = !!data?.jobs.some((j) => j.myOffer);
+
   useEffect(() => {
     load();
     const id = window.setInterval(async () => {
@@ -56,9 +61,9 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
         if (pos) await riderApi.updateLocation(pos).catch(() => {});
       }
       load();
-    }, POLL_MS);
+    }, offering ? OFFER_POLL_MS : POLL_MS);
     return () => window.clearInterval(id);
-  }, [load, data?.online]);
+  }, [load, data?.online, offering]);
 
   async function toggle() {
     if (!data) return;
@@ -75,6 +80,10 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
     } finally {
       setToggling(false);
     }
+  }
+
+  async function taken() {
+    await Promise.all([load(), onTaken()]);
   }
 
   async function take(id: string) {
@@ -167,9 +176,16 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
                     </p>
                     <p className="pl-[1.375rem] text-xs text-muted-foreground">{job.pickupAddress || 'Pickup address not set'}</p>
                   </div>
-                  <p className="whitespace-nowrap text-right font-mono text-lg font-semibold text-primary">
-                    {job.riderPay > 0 ? formatNaira(job.riderPay) : '—'}
-                  </p>
+                  <div className="text-right">
+                    <p className="whitespace-nowrap font-mono text-lg font-semibold text-primary">
+                      {job.riderPay > 0 ? formatNaira(job.riderPay) : '—'}
+                    </p>
+                    {job.negotiating && job.fare != null && (
+                      <p className="whitespace-nowrap text-xs text-muted-foreground">
+                        you earn · fare {formatNaira(job.fare)}
+                      </p>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-2 flex items-start gap-1.5 text-sm text-foreground">
                   <MapPin className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -178,8 +194,10 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                   <p className="text-xs text-muted-foreground">
                     {job.quantity} × {job.cylinderSize}
-                    {job.distanceKm != null && ` · ${job.distanceKm} km to pickup`} · {waited(job.waitingSince)}
+                    {job.distanceKm != null && ` · ${job.distanceKm} km to pickup`}
+                    {job.tripKm != null && ` · ${job.tripKm} km trip`} · {waited(job.waitingSince)}
                   </p>
+                  {!job.negotiating && (
                   <Button
                     type="button"
                     variant="primary"
@@ -189,7 +207,11 @@ export function JobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean; onTa
                   >
                     {taking === job.id ? 'Taking…' : 'Take job'}
                   </Button>
+                  )}
                 </div>
+                {job.negotiating && (
+                  <JobFareActions job={job} disabled={hasActiveJob || taking !== null} onChanged={load} onTaken={taken} onError={setError} />
+                )}
               </div>
             ))}
           </div>

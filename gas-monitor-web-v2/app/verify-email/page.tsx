@@ -21,6 +21,9 @@ type PendingVendor = {
   phone: string;
   rcNumber: string;
   plan: VendorPlan;
+  /** The shop's pin from the sign-up map, if they set one. */
+  lat?: number;
+  lng?: number;
   branches?: BranchInput[];
 };
 
@@ -45,6 +48,11 @@ function readPendingVendor(): PendingVendor | null {
       !isVendorPlan(parsed.plan)
     ) {
       return null;
+    }
+    // A damaged pin is dropped rather than failing the whole profile.
+    if (typeof parsed.lat !== 'number' || typeof parsed.lng !== 'number' || !Number.isFinite(parsed.lat) || !Number.isFinite(parsed.lng)) {
+      delete parsed.lat;
+      delete parsed.lng;
     }
     return parsed as PendingVendor;
   } catch {

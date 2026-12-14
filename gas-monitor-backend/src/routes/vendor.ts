@@ -28,9 +28,22 @@ import {
 } from '../lib/storage';
 import { rcNumberSchema } from '../lib/rcNumber';
 import { checkOwnImageKey, withImage, withLogo } from '../lib/images';
+import { applyToCopies, branchesForNewListing, deleteListingImageIfUnused, newCopyGroup } from '../lib/listingCopies';
+import { sizesForWrite, withVendorSizes } from '../lib/cylinderSizes';
 import { planLimitsFor } from '../lib/subscriptions';
 import { createAccessory, updateAccessory } from './vendorAccessories';
 import { documentUploadLimiter } from '../lib/security';
+import {
+  OWNER_ONLY,
+  PERMISSION_DENIED,
+  can,
+  canAny,
+  hideCustomer,
+  inScope,
+  requestedBranches,
+  vendorAccess,
+  type VendorActor
+} from '../lib/vendorAccess';
 import {
   cooldownExpiry,
   daysRemaining,
@@ -63,22 +76,36 @@ async function saveWithRcCheck<T>(write: () => Promise<T>): Promise<{ ok: true; 
 router.get(
   '/earnings',
   requireAuth,
+  vendorAccess({ any: ['earnings.view'] }),
   asyncHandler(async (req, res) => {
+    const actor = req.vendorActor!;
     const profile = await prisma.vendorProfile.findUnique({
-      where: { userId: req.user!.sub },
+      where: { id: actor.vendorId },
       select: { id: true, bankAccount: { select: { bankName: true, accountName: true, accountNumber: true } } }
     });
     if (!profile) return res.status(404).json({ error: 'Vendor profile not found' });
 
+    // Staff on chosen branches see the earnings of those branches' orders and services only.
+    const where: Prisma.EarningWhereInput =
+      actor.branchIds === null
+        ? { vendorId: profile.id }
+        : {
+            vendorId: profile.id,
+            OR: [
+              { order: { branchId: { in: actor.branchIds } } },
+              { serviceRequest: { branchId: { in: actor.branchIds } } }
+            ]
+          };
+
     const [groups, rows] = await Promise.all([
       prisma.earning.groupBy({
         by: ['status'],
-        where: { vendorId: profile.id },
+        where,
         _sum: { netAmount: true, commissionAmount: true },
         _count: true
       }),
       prisma.earning.findMany({
-        where: { vendorId: profile.id },
+        where,
         orderBy: { createdAt: 'desc' },
         take: 100,
         select: {
@@ -99,7 +126,8 @@ router.get(
 
     const net = (...st: string[]) =>
       Math.round(groups.filter((g) => st.includes(g.status)).reduce((t, g) => t + (g._sum.netAmount ?? 0), 0) * 100) / 100;
-    const bank = profile.bankAccount;
+    // The bank account is the owner's business; staff see the money, not where it goes.
+    const bank = actor.isOwner ? profile.bankAccount : null;
     return res.json({
       totals: {
         settled: net('SETTLED'),
@@ -373,7 +401,9 @@ router.post(
   '/images/upload-url',
   requireAuth,
   documentUploadLimiter,
+  vendorAccess(),
   asyncHandler(async (req, res) => {
+    const actor = req.vendorActor!;
     if (!publicStorageConfigured()) {
       return res.status(503).json({ error: 'Image upload is not available right now. Please try again later.' });
     }
@@ -387,41 +417,63 @@ router.post(
       return res.status(400).json({ error: 'Image is too large. The limit is 5 MB.' });
     }
 
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
-    if (!profile) {
-      return res.status(404).json({ error: 'Vendor profile not found. Create profile first.' });
-    }
+    // The logo is the business profile (owner only). Product and service photos share the
+    // "listing" kind, so either editing permission may upload one.
+    if (kind === 'logo' && !actor.isOwner) return res.status(403).json(OWNER_ONLY);
+    if (kind === 'listing' && !canAny(actor, ['products.edit', 'services.edit'])) return res.status(403).json(PERMISSION_DENIED);
 
-    const key = newImageKey(kind, profile.id, contentType);
+    const key = newImageKey(kind, actor.vendorId, contentType);
     const uploadUrl = await presignImageUpload(key, contentType, size);
     return res.json({ key, uploadUrl, publicUrl: publicImageUrl(key), contentType, expiresInSeconds: 300 });
   })
 );
 
+/** The business profile behind the actor (accessory helpers and plan checks need the whole row). */
+const profileOf = (actor: VendorActor) => prisma.vendorProfile.findUnique({ where: { id: actor.vendorId } });
+
+/** Which permission each listing field needs. Anything not named here is "Add and edit products". */
+const STOCK_FIELDS = ['inStock', 'stockQty'];
+const PRICE_FIELDS = ['pricePerKg', 'price'];
+
+/** The permission a listing edit needs that this actor lacks, or null when they may make it. */
+export function missingListingPermission(actor: VendorActor, body: Record<string, unknown>): string | null {
+  for (const [key, value] of Object.entries(body ?? {})) {
+    // `applyToCopies` asks to repeat the edit on the other branches' copies: the fields decide the permission.
+    if (value === undefined || key === 'kind' || key === 'applyToCopies') continue;
+    const need = STOCK_FIELDS.includes(key) ? 'stock.update' : PRICE_FIELDS.includes(key) ? 'prices.edit' : 'products.edit';
+    if (!can(actor, need)) return need;
+  }
+  return null;
+}
+
 router.get(
   '/listings',
   requireAuth,
+  vendorAccess({ any: ['stock.update', 'products.edit', 'prices.edit'] }),
   asyncHandler(async (req, res) => {
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
-    if (!profile) {
-      return res.status(404).json({ error: 'Vendor profile not found' });
-    }
+    const actor = req.vendorActor!;
+    const scope = requestedBranches(actor, req.query.branchId);
+    if (!scope) return res.status(404).json({ error: 'Branch not found' });
 
-    const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
     const listings = await prisma.gasListing.findMany({
-      where: { vendorId: profile.id, ...(branchId ? { branchId } : {}) },
+      where: { vendorId: actor.vendorId, ...scope },
       orderBy: { createdAt: 'desc' }
     });
 
-    return res.json({ listings: listings.map(withImage) });
+    // Sizes tidied, with the ones customers cannot order called out (lib/cylinderSizes.ts).
+    return res.json({ listings: listings.map((l) => withVendorSizes(withImage(l))) });
   })
 );
 
 router.post(
   '/listings',
   requireAuth,
+  vendorAccess({ any: ['products.edit'] }),
   asyncHandler(async (req, res) => {
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
+    const actor = req.vendorActor!;
+    // A new product needs a price, so staff need both.
+    if (!can(actor, 'prices.edit')) return res.status(403).json(PERMISSION_DENIED);
+    const profile = await profileOf(actor);
     if (!profile) {
       return res.status(404).json({ error: 'Vendor profile not found' });
     }
@@ -432,13 +484,19 @@ router.post(
       return res.status(403).json({ error: 'Your vendor application was rejected. Contact support.' });
     }
 
-    // Subscription plans cap how many listings a business keeps (lib/subscriptions.ts).
+    // One product at one or several branches (`branchIds`), each the caller's own and open; one copy
+    // per branch (lib/listingCopies.ts). Omitted = the main branch, which staff must work on.
+    const chosen = await branchesForNewListing(actor, profile.id, req.body ?? {});
+    if ('error' in chosen) return res.status(400).json({ error: chosen.error });
+    const branches = chosen.branches;
+
+    // Subscription plans cap how many listings a business keeps (lib/subscriptions.ts); every copy counts.
     const { maxListings } = await planLimitsFor(profile.id);
-    if (maxListings != null && (await prisma.gasListing.count({ where: { vendorId: profile.id } })) >= maxListings) {
+    if (maxListings != null && (await prisma.gasListing.count({ where: { vendorId: profile.id } })) + branches.length > maxListings) {
       return res.status(409).json({ error: `Your plan allows up to ${maxListings} listings. Choose a bigger plan from Billing.`, code: 'LISTING_LIMIT' });
     }
 
-    if (req.body?.kind === 'ACCESSORY') return createAccessory(req, res, profile);
+    if (req.body?.kind === 'ACCESSORY') return createAccessory(req, res, profile, branches);
 
     // Gas is commission business: a business billed by subscription cannot start selling it here.
     if (profile.billingModel === 'SUBSCRIPTION') {
@@ -452,48 +510,54 @@ router.post(
     if (!result.success) {
       return res.status(400).json({ error: result.error.issues[0].message });
     }
-    if (result.data.cylinderSizes.length === 0 && !result.data.sellsLoose) {
-      return res.status(400).json({ error: 'Select at least one cylinder size, or sell loose gas by kg' });
+    // Typed sizes plus any weights in the old free-text field, tidied (lib/cylinderSizes.ts).
+    const sizes = sizesForWrite(result.data.cylinderSizes, result.data.otherSizes);
+    if ('error' in sizes) return res.status(400).json({ error: sizes.error });
+    if ((sizes.cylinderSizes ?? []).length === 0 && !result.data.sellsLoose) {
+      return res.status(400).json({ error: 'Add at least one cylinder size, or sell loose gas by kg' });
     }
 
-    // Omitted branchId means the main branch. A named one must be this
-    // vendor's own and still open.
-    const { branchId: requestedBranchId, ...listingData } = result.data;
+    const { branchId: _branch, ...rest } = result.data;
+    const listingData = { ...rest, ...sizes };
     if (listingData.imageKey) {
       const problem = await checkOwnImageKey('listing', profile.id, listingData.imageKey);
       if (problem) return res.status(400).json({ error: problem });
     }
-    const branch = requestedBranchId
-      ? await findOwnBranch(profile.id, requestedBranchId)
-      : await findMainBranch(profile.id);
-    if (!branch || !isSellable(branch)) {
-      return res.status(400).json({ error: 'Choose one of your open branches' });
-    }
 
-    const listing = await prisma.gasListing.create({
-      data: { ...listingData, vendorId: profile.id, branchId: branch.id }
-    });
+    const copyGroupId = newCopyGroup(branches.length);
+    const listings = await prisma.$transaction(
+      branches.map((b) => prisma.gasListing.create({ data: { ...listingData, vendorId: profile.id, branchId: b.id, copyGroupId } }))
+    );
 
-    return res.status(201).json({ listing: withImage(listing) });
+    // `listing` (the first branch) is what older clients read; `listings` has every copy.
+    return res.status(201).json({ listing: withImage(listings[0]), listings: listings.map(withImage) });
   })
 );
 
 router.patch(
   '/listings/:id',
   requireAuth,
+  vendorAccess({ any: ['stock.update', 'products.edit', 'prices.edit'] }),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
+    const actor = req.vendorActor!;
 
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
+    const exists = await prisma.gasListing.findFirst({ where: { id, vendorId: actor.vendorId } });
+    if (!exists || !inScope(actor, exists.branchId)) {
+      return res.status(404).json({ error: 'Listing not found' });
+    }
+    // Each field needs its own permission: stock, price, or everything else.
+    if (missingListingPermission(actor, req.body)) return res.status(403).json(PERMISSION_DENIED);
+    // Moving a listing is only to another branch this person works on.
+    if (typeof req.body?.branchId === 'string' && !inScope(actor, req.body.branchId)) {
+      return res.status(400).json({ error: 'Choose one of your branches' });
+    }
+
+    const profile = await profileOf(actor);
     if (!profile) {
       return res.status(404).json({ error: 'Vendor profile not found' });
     }
-
-    const exists = await prisma.gasListing.findFirst({ where: { id, vendorId: profile.id } });
-    if (!exists) {
-      return res.status(404).json({ error: 'Listing not found' });
-    }
-    if (exists.kind === 'ACCESSORY') return updateAccessory(req, res, profile, exists);
+    if (exists.kind === 'ACCESSORY') return updateAccessory(req, res, profile, exists, actor);
 
     const result = listingPatchSchema.safeParse(req.body);
     if (!result.success) {
@@ -513,39 +577,43 @@ router.patch(
       if (problem) return res.status(400).json({ error: problem });
     }
 
-    const sizes = result.data.cylinderSizes ?? exists.cylinderSizes;
-    const loose = result.data.sellsLoose ?? exists.sellsLoose;
+    const tidied = sizesForWrite(result.data.cylinderSizes, result.data.otherSizes, exists.cylinderSizes);
+    if ('error' in tidied) return res.status(400).json({ error: tidied.error });
+    const data = { ...result.data, ...tidied };
+    const sizes = data.cylinderSizes ?? exists.cylinderSizes;
+    const loose = data.sellsLoose ?? exists.sellsLoose;
     if (sizes.length === 0 && !loose) {
-      return res.status(400).json({ error: 'Select at least one cylinder size, or sell loose gas by kg' });
+      return res.status(400).json({ error: 'Add at least one cylinder size, or sell loose gas by kg' });
     }
 
-    const listing = await prisma.gasListing.update({ where: { id }, data: result.data });
-    if (result.data.imageKey !== undefined && exists.imageKey && exists.imageKey !== result.data.imageKey) {
-      await deleteImage(exists.imageKey);
+    const listing = await prisma.gasListing.update({ where: { id }, data });
+    // "Apply to all branches": the same change on the other copies, never their branch or stock.
+    const copiesUpdated = req.body?.applyToCopies === true ? await applyToCopies(actor, exists, data) : 0;
+    if (result.data.imageKey !== undefined && exists.imageKey !== result.data.imageKey) {
+      await deleteListingImageIfUnused(exists.imageKey);
     }
-    return res.json({ listing: withImage(listing) });
+    return res.json({ listing: withImage(listing), copiesUpdated });
   })
 );
 
+// Deleting a product stays with the owner: staff switch it out of stock instead.
 router.delete(
   '/listings/:id',
   requireAuth,
+  vendorAccess({ owner: true }),
   asyncHandler(async (req, res) => {
     const { id } = req.params;
+    const vendorId = req.vendorActor!.vendorId;
 
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
-    if (!profile) {
-      return res.status(404).json({ error: 'Vendor profile not found' });
-    }
-
-    const exists = await prisma.gasListing.findFirst({ where: { id, vendorId: profile.id } });
+    const exists = await prisma.gasListing.findFirst({ where: { id, vendorId } });
     if (!exists) {
       return res.status(404).json({ error: 'Listing not found' });
     }
 
     await prisma.gasListing.delete({ where: { id } });
-    await deleteImage(exists.imageKey);
-    for (const key of exists.imageKeys ?? []) await deleteImage(key);
+    // Copies at other branches may share these photos.
+    await deleteListingImageIfUnused(exists.imageKey);
+    for (const key of exists.imageKeys ?? []) await deleteListingImageIfUnused(key);
     return res.json({ message: 'Listing deleted' });
   })
 );
@@ -553,42 +621,41 @@ router.delete(
 router.get(
   '/orders',
   requireAuth,
+  vendorAccess({ any: ['orders.view'] }),
   asyncHandler(async (req, res) => {
-    const profile = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub } });
-    if (!profile) {
-      return res.status(404).json({ error: 'Vendor profile not found' });
-    }
+    const actor = req.vendorActor!;
+    const scope = requestedBranches(actor, req.query.branchId);
+    if (!scope) return res.status(404).json({ error: 'Branch not found' });
 
     const orders = await prisma.order.findMany({
-      where: { vendorId: profile.id },
+      where: { vendorId: actor.vendorId, ...scope },
       include: {
         consumer: { select: { id: true, name: true, email: true } },
         listing: true,
         rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
+        branch: { select: { id: true, name: true } },
         items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { createdAt: 'desc' }
     });
 
-    // The delivery PIN is the customer's alone: the vendor never sees it.
-    return res.json({ orders: orders.map(hidePin) });
+    // The delivery PIN is the customer's alone: the vendor never sees it. Staff never
+    // see the customer's name or email either (the delivery address stays).
+    return res.json({ orders: orders.map((o) => hideCustomer(actor, hidePin(o))) });
   })
 );
 
-async function ownVendorId(userId: string): Promise<string | null> {
-  const profile = await prisma.vendorProfile.findUnique({ where: { userId }, select: { id: true } });
-  return profile?.id ?? null;
-}
+/** The orders this actor may act on: their business, and their branches if they are staff. */
+const orderScope = (actor: VendorActor): Prisma.OrderWhereInput =>
+  actor.branchIds === null ? { vendorId: actor.vendorId } : { vendorId: actor.vendorId, branchId: { in: actor.branchIds } };
+const byOf = (actor: VendorActor) => (actor.isOwner ? ('vendor' as const) : ('vendor staff' as const));
 
 // Accepting puts a paid order into the rider job pool. Vendors no longer pick riders.
 router.post(
   '/orders/:id/accept',
   requireAuth,
-  asyncHandler(async (req, res) => {
-    const vendorId = await ownVendorId(req.user!.sub);
-    if (!vendorId) return res.status(404).json({ error: 'Vendor profile not found' });
-    return sendDispatchResult(res, await acceptOrder(req.params.id, { vendorId }));
-  })
+  vendorAccess({ any: ['orders.respond'] }),
+  asyncHandler(async (req, res) => sendDispatchResult(res, await acceptOrder(req.params.id, orderScope(req.vendorActor!))))
 );
 
 // Rejecting a paid order cancels it and opens a refund ticket for the admins.
@@ -596,12 +663,12 @@ router.post(
 router.post(
   '/orders/:id/reject',
   requireAuth,
+  vendorAccess({ any: ['orders.respond'] }),
   asyncHandler(async (req, res) => {
     const result = rejectSchema.safeParse(req.body ?? {});
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
-    const vendorId = await ownVendorId(req.user!.sub);
-    if (!vendorId) return res.status(404).json({ error: 'Vendor profile not found' });
-    return sendDispatchResult(res, await cancelPaidOrder(req.params.id, { vendorId }, { by: 'vendor', reason: result.data.reason }));
+    const actor = req.vendorActor!;
+    return sendDispatchResult(res, await cancelPaidOrder(req.params.id, orderScope(actor), { by: byOf(actor), reason: result.data.reason }));
   })
 );
 
@@ -614,17 +681,17 @@ router.post(
 router.patch(
   '/orders/:id',
   requireAuth,
+  vendorAccess({ any: ['orders.respond'] }),
   asyncHandler(async (req, res) => {
     const result = legacyStatusSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
-    const vendorId = await ownVendorId(req.user!.sub);
-    if (!vendorId) return res.status(404).json({ error: 'Vendor profile not found' });
+    const actor = req.vendorActor!;
 
     if (result.data.status === 'CANCELLED') {
-      return sendDispatchResult(res, await cancelPaidOrder(req.params.id, { vendorId }, { by: 'vendor' }));
+      return sendDispatchResult(res, await cancelPaidOrder(req.params.id, orderScope(actor), { by: byOf(actor) }));
     }
     if (result.data.status === 'CONFIRMED' || result.data.status === 'ACCEPTED') {
-      return sendDispatchResult(res, await acceptOrder(req.params.id, { vendorId }));
+      return sendDispatchResult(res, await acceptOrder(req.params.id, orderScope(actor)));
     }
     return res.status(409).json(RIDERS_CHOOSE_JOBS);
   })
@@ -638,20 +705,21 @@ router.get('/riders', requireAuth, (_req, res) => res.status(410).json(RIDERS_CH
 router.get(
   '/reviews',
   requireAuth,
+  vendorAccess({ any: ['reviews.view'] }),
   asyncHandler(async (req, res) => {
-    const vendor = await prisma.vendorProfile.findUnique({ where: { userId: req.user!.sub }, select: { id: true } });
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
+    const vendorId = req.vendorActor!.vendorId;
     const [summary, reviews] = await Promise.all([
-      vendorRatings([vendor.id]),
+      vendorRatings([vendorId]),
       prisma.review.findMany({
-        where: { vendorId: vendor.id, hiddenAt: null },
+        where: { vendorId, hiddenAt: null },
         select: { id: true, orderId: true, vendorRating: true, comment: true, createdAt: true, consumer: { select: { name: true } } },
         orderBy: { createdAt: 'desc' },
         take: 100
       })
     ]);
     return res.json({
-      rating: summary.get(vendor.id) ?? { average: 0, count: 0 },
+      rating: summary.get(vendorId) ?? { average: 0, count: 0 },
+      // First names only, as the public marketplace shows them.
       reviews: reviews.map(({ consumer, ...r }) => ({ ...r, reviewer: shortName(consumer.name) }))
     });
   })

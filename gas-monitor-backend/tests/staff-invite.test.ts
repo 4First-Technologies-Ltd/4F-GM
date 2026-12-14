@@ -10,7 +10,7 @@ const db = vi.hoisted(() => {
     user: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
     vendorProfile: { findUnique: vi.fn() },
     branch: { findFirst: vi.fn() },
-    branchStaff: {
+    vendorStaff: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       updateMany: vi.fn(),
@@ -23,11 +23,9 @@ const db = vi.hoisted(() => {
   m.$transaction = vi.fn(async (fn: any) => fn(m));
   return m;
 });
-const mail = vi.hoisted(() => ({ sendManagerInviteEmail: vi.fn() }));
 const issue = vi.hoisted(() => vi.fn());
 
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
-vi.mock('../src/lib/email', async (orig) => ({ ...(await orig<any>()), sendManagerInviteEmail: mail.sendManagerInviteEmail }));
 // Rate limiting is covered by its own limiter; here it would just 429 the test run.
 vi.mock('../src/lib/security', async (orig) => {
   const real = await orig<any>();
@@ -47,12 +45,10 @@ let base: string;
 
 beforeAll(async () => {
   const { default: invite } = await import('../src/routes/staffInvite');
-  const { default: branches } = await import('../src/routes/vendorBranches');
   const { default: auth } = await import('../src/routes/auth');
   const app = express();
   app.use(express.json());
   app.use('/staff/invite', invite);
-  app.use('/branches', branches);
   app.use('/auth', auth);
   app.use((err: any, _req: any, res: any, _next: any) => res.status(500).json({ error: String(err?.message ?? err) }));
   await new Promise<void>((resolve) => {
@@ -73,16 +69,19 @@ const TOKEN = 'A'.repeat(43); // shape of a base64url 32-byte token
 const invite = {
   id: 'i1',
   email: 'mgr@example.com',
-  branch: { name: 'Lekki', isActive: true, vendor: { businessName: 'Acme Gas' } }
+  allBranches: false,
+  vendor: { businessName: 'Acme Gas' },
+  role: { name: 'Branch manager' },
+  branches: [{ branch: { name: 'Lekki' } }]
 };
 const good = { name: 'Mgr One', password: 'gas-monitor-2026', acceptedTerms: true, legalVersion: LEGAL_VERSION };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  db.branchStaff.findFirst.mockResolvedValue(invite);
+  db.vendorStaff.findFirst.mockResolvedValue(invite);
   db.user.findFirst.mockResolvedValue(null);
-  db.branchStaff.updateMany.mockResolvedValue({ count: 1 });
-  db.branchStaff.update.mockResolvedValue({});
+  db.vendorStaff.updateMany.mockResolvedValue({ count: 1 });
+  db.vendorStaff.update.mockResolvedValue({});
   db.user.create.mockImplementation(async ({ data }: any) => ({ id: 'u1', createdAt: new Date(), ...data }));
   issue.mockResolvedValue({ accessToken: 'at', refreshToken: 'rt' });
 });
@@ -90,9 +89,9 @@ beforeEach(() => {
 describe('GET /staff/invite/:token', () => {
   it('404s for a malformed or unknown token without querying with it raw', async () => {
     expect((await call('/staff/invite/short')).status).toBe(404);
-    expect(db.branchStaff.findFirst).not.toHaveBeenCalled();
+    expect(db.vendorStaff.findFirst).not.toHaveBeenCalled();
 
-    db.branchStaff.findFirst.mockResolvedValue(null);
+    db.vendorStaff.findFirst.mockResolvedValue(null);
     const res = await call(`/staff/invite/${TOKEN}`);
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe('INVITE_INVALID');
@@ -100,7 +99,7 @@ describe('GET /staff/invite/:token', () => {
 
   it('looks the invite up by hash, only if still INVITED and unexpired', async () => {
     await call(`/staff/invite/${TOKEN}`);
-    const where = db.branchStaff.findFirst.mock.calls[0][0].where;
+    const where = db.vendorStaff.findFirst.mock.calls[0][0].where;
     expect(where.tokenHash).toBe(inviteTokenHash(TOKEN));
     expect(where.tokenHash).not.toBe(TOKEN);
     expect(where.status).toBe('INVITED');
@@ -113,6 +112,8 @@ describe('GET /staff/invite/:token', () => {
     expect(i).toEqual({
       email: 'mgr@example.com',
       branchName: 'Lekki',
+      scope: 'Lekki',
+      roleName: 'Branch manager',
       businessName: 'Acme Gas',
       accountExists: true,
       canLink: true
@@ -139,14 +140,14 @@ describe('POST /staff/invite/:token/accept', () => {
 
   it('burns the token as part of the same transaction (compare-and-set)', async () => {
     await accept();
-    expect(db.branchStaff.updateMany).toHaveBeenCalledWith({
+    expect(db.vendorStaff.updateMany).toHaveBeenCalledWith({
       where: { id: 'i1', status: 'INVITED', tokenHash: inviteTokenHash(TOKEN) },
       data: { status: 'ACTIVE', tokenHash: null }
     });
   });
 
   it('a second use of the same link loses the race and creates nothing', async () => {
-    db.branchStaff.updateMany.mockResolvedValue({ count: 0 });
+    db.vendorStaff.updateMany.mockResolvedValue({ count: 0 });
     const res = await accept();
     expect(res.status).toBe(404);
     expect(db.user.create).not.toHaveBeenCalled();
@@ -169,8 +170,8 @@ describe('POST /staff/invite/:token/accept', () => {
       db.user.findFirst.mockResolvedValue({ id: 'x', role });
       const res = await accept({}); // no password needed
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ status: 'LINKED', branchName: 'Lekki' });
-      expect(db.branchStaff.updateMany).toHaveBeenCalledWith({
+      expect(await res.json()).toEqual({ status: 'LINKED', branchName: 'Lekki', businessName: 'Acme Gas', roleName: 'Branch manager' });
+      expect(db.vendorStaff.updateMany).toHaveBeenCalledWith({
         where: { id: 'i1', status: 'INVITED' },
         data: { status: 'ACTIVE', userId: 'x', tokenHash: null }
       });
@@ -181,7 +182,7 @@ describe('POST /staff/invite/:token/accept', () => {
 
   it('does not link an existing account when the invite was already used', async () => {
     db.user.findFirst.mockResolvedValue({ id: 'x', role: 'CONSUMER' });
-    db.branchStaff.updateMany.mockResolvedValue({ count: 0 });
+    db.vendorStaff.updateMany.mockResolvedValue({ count: 0 });
     const res = await accept({});
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe('INVITE_INVALID');
@@ -191,8 +192,8 @@ describe('POST /staff/invite/:token/accept', () => {
     db.user.findFirst.mockResolvedValue({ id: 'm1', role: 'BRANCH_MANAGER' });
     const res = await accept({}); // no password needed
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ status: 'LINKED', branchName: 'Lekki' });
-    expect(db.branchStaff.updateMany).toHaveBeenCalledWith({
+    expect(await res.json()).toEqual({ status: 'LINKED', branchName: 'Lekki', businessName: 'Acme Gas', roleName: 'Branch manager' });
+    expect(db.vendorStaff.updateMany).toHaveBeenCalledWith({
       where: { id: 'i1', status: 'INVITED' },
       data: { status: 'ACTIVE', userId: 'm1', tokenHash: null }
     });
@@ -206,44 +207,7 @@ describe('POST /staff/invite/:token/accept', () => {
   });
 });
 
-describe('the owner sends the invite', () => {
-  beforeEach(() => {
-    db.vendorProfile.findUnique.mockResolvedValue({ id: 'v1', userId: 'owner', businessName: 'Acme Gas', plan: 'GROWTH' });
-    db.branch.findFirst.mockResolvedValue({ id: 'b1', vendorId: 'v1', name: 'Lekki' });
-    db.branchStaff.findUnique.mockResolvedValue(null);
-    db.branchStaff.count.mockResolvedValue(0);
-    db.branchStaff.upsert.mockResolvedValue({ id: 's1', email: 'mgr@example.com', status: 'INVITED' });
-    mail.sendManagerInviteEmail.mockResolvedValue(true);
-  });
-
-  it('stores only the hash and emails a link carrying the raw token', async () => {
-    const res = await call('/branches/b1/staff', 'POST', { email: 'Mgr@Example.com' });
-    expect(res.status).toBe(201);
-    expect((await res.json()).emailSent).toBe(true);
-
-    const stored = db.branchStaff.upsert.mock.calls[0][0].create.tokenHash as string;
-    const mailArg = mail.sendManagerInviteEmail.mock.calls[0][0];
-    const token = new URL(mailArg.link).searchParams.get('token')!;
-    expect(new URL(mailArg.link).pathname).toBe('/accept-invite');
-    expect(stored).toBe(inviteTokenHash(token));
-    expect(JSON.stringify(db.branchStaff.upsert.mock.calls[0][0])).not.toContain(token);
-    expect(mailArg).toMatchObject({ to: 'mgr@example.com', businessName: 'Acme Gas', branchName: 'Lekki' });
-  });
-
-  it('re-inviting rotates the token so the old link dies', async () => {
-    await call('/branches/b1/staff', 'POST', { email: 'mgr@example.com' });
-    await call('/branches/b1/staff', 'POST', { email: 'mgr@example.com' });
-    const [a, b] = db.branchStaff.upsert.mock.calls.map((c: any) => c[0].update.tokenHash);
-    expect(a).not.toBe(b);
-  });
-
-  it('still saves the invite and says so when the email could not be sent', async () => {
-    mail.sendManagerInviteEmail.mockResolvedValue(false);
-    const res = await call('/branches/b1/staff', 'POST', { email: 'mgr@example.com' });
-    expect(res.status).toBe(201);
-    expect((await res.json()).emailSent).toBe(false);
-  });
-});
+// Sending invites (hash only, token rotation, email failures) is covered in vendor-staff.test.ts.
 
 describe('public registration', () => {
   it('no longer creates branch managers', async () => {

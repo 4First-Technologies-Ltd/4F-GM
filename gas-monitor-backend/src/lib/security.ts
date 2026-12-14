@@ -56,7 +56,13 @@ export const inviteLimiter = limiter(15 * MIN, 60);
 /** Each invite sends an email, so cap how many one vendor can send (and spam someone with). */
 export const inviteSendLimiter = limiter(60 * MIN, 30, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));
 export const contactLimiter = limiter(60 * MIN, 5);
+/** Business support tickets (routes/vendorSupport.ts): 10 new ones an hour per account, not per IP (a shop shares one). */
+export const supportTicketLimiter = limiter(60 * MIN, 10, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));
 export const guestOrderLimiter = limiter(15 * MIN, 20);
+/** Delivery fare quotes (public, each may geocode an address): 60 per 15 min per IP. */
+export const deliveryQuoteLimiter = limiter(15 * MIN, 60);
+/** Map pickers' address search (routes/geocode.ts): each miss is a paid Google lookup. */
+export const geocodeLimiter = limiter(15 * MIN, 30);
 /** "Download my data": 5 an hour per account (the export reads every table). */
 /** Chat messages: 30 a minute per account. */
 export const chatLimiter = limiter(MIN, 30, (req: Request) => (req.user?.sub ?? (ipKey(req) || 'anon')));

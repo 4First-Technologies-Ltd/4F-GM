@@ -73,17 +73,36 @@ router.get(
       // Plan history is only worth loading for one vendor, not a whole page.
       include: {
         ...LIST_INCLUDE,
-        branches: {
-          orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }],
-          include: { staff: { where: { status: { not: 'REVOKED' } }, orderBy: { createdAt: 'asc' } } }
-        },
-        planChanges: { orderBy: { createdAt: 'desc' }, take: 20 }
+        branches: { orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }] },
+        planChanges: { orderBy: { createdAt: 'desc' }, take: 20 },
+        // The business's team (vendor staff roles), shown under each branch they work on.
+        staff: {
+          where: { status: { not: 'REVOKED' } },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            email: true,
+            status: true,
+            expiresAt: true,
+            allBranches: true,
+            user: { select: { name: true } },
+            role: { select: { name: true } },
+            branches: { select: { branchId: true } }
+          }
+        }
       }
     });
     if (!vendor) {
       return res.status(404).json({ error: 'Vendor not found' });
     }
-    return res.json({ vendor: { ...vendor, documents: await withViewUrls(vendor.documents) } });
+    const { staff, ...rest } = vendor;
+    const branches = vendor.branches.map((b) => ({
+      ...b,
+      staff: staff
+        .filter((s) => s.allBranches || s.branches.some((x) => x.branchId === b.id))
+        .map(({ branches: _b, role, ...s }) => ({ ...s, roleName: role.name }))
+    }));
+    return res.json({ vendor: { ...rest, branches, documents: await withViewUrls(vendor.documents) } });
   })
 );
 

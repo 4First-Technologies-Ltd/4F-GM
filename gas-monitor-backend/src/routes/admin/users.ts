@@ -101,7 +101,8 @@ router.post(
         password,
         role: result.data.role,
         phone: result.data.phone ?? null,
-        emailVerified: true
+        emailVerified: true,
+        signupChannel: 'admin'
       },
       select: LIST_SELECT
     });
@@ -145,6 +146,16 @@ router.get(
         ageConfirmedAt: true,
         analyticsOptIn: true,
         phoneVerifiedAt: true,
+        // Data framework §4: what they told us and how they came to us.
+        customerCategory: true,
+        state: true,
+        lga: true,
+        city: true,
+        area: true,
+        signupChannel: true,
+        signupSource: true,
+        signupCampaign: true,
+        household: true,
         freeDeliveryCredits: true,
         referralCode: true,
         passwordSet: true,

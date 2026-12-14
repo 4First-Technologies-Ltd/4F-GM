@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import type { BranchInput } from '@/lib/api';
+import { LocationPicker } from '@/components/maps/LocationPicker';
 
 /**
  * Extra branches at vendor sign-up. The business address above the form is the
@@ -29,7 +30,15 @@ export function BranchDraftFields({
       setError('Branch name, address and phone are required.');
       return;
     }
-    onChange([...branches, { name: draft.name.trim(), address: draft.address.trim(), phone: draft.phone.trim() }]);
+    onChange([
+      ...branches,
+      {
+        name: draft.name.trim(),
+        address: draft.address.trim(),
+        phone: draft.phone.trim(),
+        ...(draft.lat != null && draft.lng != null ? { lat: draft.lat, lng: draft.lng } : {})
+      }
+    ]);
     setDraft(null);
     setError(null);
   }
@@ -48,7 +57,7 @@ export function BranchDraftFields({
           <div className="min-w-0 text-sm">
             <p className="truncate font-medium text-foreground">{b.name}</p>
             <p className="truncate text-xs text-muted-foreground">
-              {b.address} · {b.phone}
+              {b.address} · {b.phone} · {b.lat != null ? 'Pin set' : 'No map pin'}
             </p>
           </div>
           <button
@@ -92,6 +101,12 @@ export function BranchDraftFields({
             error={false}
             placeholder="0801 234 5678"
             classNames={{ root: 'w-full' }}
+          />
+          <LocationPicker
+            label="Branch on the map"
+            value={draft.lat != null && draft.lng != null ? { lat: draft.lat, lng: draft.lng } : null}
+            onChange={(p) => setDraft((d) => (d ? { ...d, lat: p.lat, lng: p.lng } : d))}
+            address={draft.address}
           />
           {error && (
             <p className="text-sm text-destructive" role="alert">

@@ -8,6 +8,7 @@ import { applyRiderTransferStatus } from '../lib/riderPayouts';
 import { confirmOrder } from '../lib/orderPayment';
 import { verifySubscriptionPayment } from '../lib/subscriptions';
 import { verifyServicePayment } from '../lib/services';
+import { verifyTopUp } from '../lib/deliveryNegotiation';
 
 // Mounted separately in app.ts with express.raw() so the exact request bytes
 // are available for HMAC verification — do not run through express.json().
@@ -46,6 +47,16 @@ export async function paystackWebhookHandler(req: Request, res: Response) {
       await verifyServicePayment(event.data.reference);
     } catch (err) {
       console.warn('[webhook] service payment not applied yet', { reference: event.data.reference, err: (err as Error).message });
+    }
+    return res.status(200).send('OK');
+  }
+
+  // Delivery fare top-ups (lib/deliveryNegotiation.ts): verified with the gateway, applied once.
+  if (event.event === 'charge.success' && event.data.reference?.startsWith('DLV-')) {
+    try {
+      await verifyTopUp(event.data.reference);
+    } catch (err) {
+      console.warn('[webhook] delivery top-up not applied yet', { reference: event.data.reference, err: (err as Error).message });
     }
     return res.status(200).send('OK');
   }

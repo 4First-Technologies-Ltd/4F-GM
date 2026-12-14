@@ -25,6 +25,7 @@ export default function FleetScreen() {
   const [email, setEmail] = useState('');
   const [inviting, setInviting] = useState(false);
   const [inviteErr, setInviteErr] = useState('');
+  const [inviteMsg, setInviteMsg] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -47,8 +48,12 @@ export default function FleetScreen() {
     if (!/\S+@\S+\.\S+/.test(email)) { setInviteErr('Enter a valid email address.'); return; }
     setInviting(true);
     setInviteErr('');
+    setInviteMsg('');
     try {
-      await companyApi.inviteRider(email.trim());
+      const sent = email.trim();
+      const { emailSent } = await companyApi.inviteRider(sent);
+      if (emailSent) setInviteMsg(`Invite emailed to ${sent}.`);
+      else setInviteErr(`Invite saved, but the email to ${sent} could not be sent. Ask them to sign up as a Rider with that email.`);
       setEmail('');
       await load();
     } catch (err) {
@@ -120,6 +125,7 @@ export default function FleetScreen() {
               placeholderTextColor={C.muted + '99'} autoCapitalize="none" autoCorrect={false} keyboardType="email-address"
             />
             {!!inviteErr && <Text style={[s.muted, { color: C.red }]}>{inviteErr}</Text>}
+            {!!inviteMsg && <Text style={[s.muted, { color: C.accent }]}>{inviteMsg}</Text>}
             <TouchableOpacity style={[s.btn, inviting && { opacity: 0.7 }]} onPress={invite} disabled={inviting}>
               {inviting ? <ActivityIndicator color="#fff" size="small" /> : <Text style={s.btnText}>Send invite</Text>}
             </TouchableOpacity>

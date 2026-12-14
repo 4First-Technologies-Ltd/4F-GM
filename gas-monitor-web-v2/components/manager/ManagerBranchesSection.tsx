@@ -1,69 +1,45 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { staffApi, type StaffBranch } from '@/lib/api';
+import Link from 'next/link';
+import { useVendorAccess } from '@/lib/vendor-access';
 
-/** The branches a manager runs, on the profile page, with the "pause orders" switch for each. */
+/**
+ * On a staff member's Account page: which business, role and branches they have
+ * (vendor staff roles). Pausing orders and opening hours are on Branches, for roles
+ * that allow them.
+ */
 export function ManagerBranchesSection() {
-  const [branches, setBranches] = useState<StaffBranch[] | null>(null);
-
-  useEffect(() => {
-    staffApi
-      .me()
-      .then(setBranches)
-      .catch(() => setBranches([]));
-  }, []);
-
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function setAccepting(id: string, accepting: boolean) {
-    setBusy(id);
-    setError(null);
-    try {
-      await staffApi.setAccepting(id, accepting);
-      setBranches((list) => list?.map((b) => (b.id === id ? { ...b, acceptingOrders: accepting } : b)) ?? null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update the branch.');
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  if (branches === null) return null;
+  const { access, loading, canAny } = useVendorAccess();
+  if (loading) return null;
 
   return (
-    <div className="mt-6 rounded-2xl bg-card p-6 shadow-sm">
-      <h3 className="text-lg font-semibold text-foreground mb-4">Your branches</h3>
-      {branches.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No branch assigned yet.</p>
+    <section className="rounded-2xl border border-border bg-card p-6">
+      <h3 className="text-lg font-semibold text-foreground">Your team</h3>
+      {!access ? (
+        <p className="mt-2 text-sm text-muted-foreground">You are not on a business team right now.</p>
       ) : (
-        <ul className="space-y-3">
-          {branches.map((b) => (
-            <li key={b.id} className="text-sm">
-              <p className="font-medium text-foreground">{b.name}</p>
-              <p className="text-muted-foreground">{b.vendor.businessName}</p>
-              <p className="text-muted-foreground">{b.address}</p>
-              {!b.isActive || !!b.suspendedAt ? (
-                <p className="text-destructive">{b.suspendedAt ? 'Suspended by 4FG' : 'Closed by the owner'}</p>
-              ) : (
-                <label className="mt-1 flex w-fit items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={b.acceptingOrders !== false}
-                    disabled={busy === b.id}
-                    onChange={(e) => setAccepting(b.id, e.target.checked)}
-                  />
-                  <span className={b.acceptingOrders === false ? 'font-medium text-amber-700' : 'text-foreground'}>
-                    {b.acceptingOrders === false ? 'Orders paused' : 'Taking orders'}
-                  </span>
-                </label>
-              )}
-            </li>
-          ))}
-        </ul>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-muted-foreground">Business</dt>
+            <dd className="font-medium text-foreground">{access.business.businessName}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Role</dt>
+            <dd className="font-medium text-foreground">{access.role?.name ?? 'Staff'}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Branches</dt>
+            <dd className="font-medium text-foreground">
+              {access.allBranches ? 'All branches' : access.branches.map((b) => b.name).join(', ') || 'None yet'}
+            </dd>
+          </div>
+        </dl>
       )}
-      {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
-    </div>
+      {access && canAny(['branches.pause', 'branches.hours']) && (
+        <Link href="/dashboard/branches" className="mt-4 inline-block text-sm font-medium text-primary hover:underline">
+          Pause orders or change opening hours →
+        </Link>
+      )}
+    </section>
   );
 }

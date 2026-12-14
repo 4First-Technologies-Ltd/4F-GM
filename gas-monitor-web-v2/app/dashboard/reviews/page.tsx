@@ -4,8 +4,22 @@ import { useEffect, useState } from 'react';
 import { AlertCircle, Star } from 'lucide-react';
 import { vendorApi, type PublicReview, type RatingSummary } from '@/lib/api';
 
-/** A vendor's customer ratings: the average and every visible review, newest first. */
+import { useAuth } from '@/lib/auth-context';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { NoAccess } from '@/components/staff/NoAccess';
+
+/** A vendor's customer ratings: the average and every visible review, newest first. Staff need "See reviews". */
 export default function VendorReviewsPage() {
+  const { user } = useAuth();
+  const staff = useVendorAccess();
+  if (user?.role === 'BRANCH_MANAGER') {
+    if (staff.loading) return null;
+    if (!staff.can('reviews.view')) return <NoAccess what="reviews" />;
+  }
+  return <ReviewsContent />;
+}
+
+function ReviewsContent() {
   const [data, setData] = useState<{ rating: RatingSummary; reviews: (PublicReview & { orderId: string })[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 

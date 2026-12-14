@@ -7,6 +7,7 @@ import { asyncHandler } from '../../lib/asyncHandler';
 import { orderBy, paginated, parseListQuery } from '../../lib/listQuery';
 import { writeAuditLog } from '../../lib/audit';
 import { assignRiderAsAdmin, hidePin } from '../../lib/dispatch';
+import { adminNegotiation, biddingStats } from '../../lib/biddingAdmin';
 
 const router = Router();
 
@@ -66,6 +67,27 @@ router.get(
     ]);
 
     return res.json(paginated(orders.map(hidePin), total, query));
+  })
+);
+
+/** Open bidding figures for orders placed in the last `days` days (1–365, default 30). */
+router.get(
+  '/bidding-stats',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const days = Math.min(365, Math.max(1, Math.round(Number(req.query.days) || 30)));
+    return res.json(await biddingStats(days));
+  })
+);
+
+/** One order's negotiation: fare state, every offer, every event and every top-up. */
+router.get(
+  '/:id/negotiation',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const view = await adminNegotiation(req.params.id);
+    if (!view) return res.status(404).json({ error: 'Order not found' });
+    return res.json(view);
   })
 );
 

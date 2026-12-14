@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
-import { claimInvites, managedBranchIds } from '../lib/staff';
 import {
   RIDERS_CHOOSE_JOBS,
   acceptOrder,
@@ -13,61 +12,75 @@ import {
   rejectSchema,
   sendDispatchResult
 } from '../lib/dispatch';
+import {
+  PERMISSION_DENIED,
+  can,
+  hideCustomer,
+  inScope,
+  requestedBranches,
+  resolveVendorActor,
+  type VendorActor,
+  type VendorPermission
+} from '../lib/vendorAccess';
 
 /**
- * Branch-manager API at /api/staff. A manager runs orders and stock for the
- * branches they were invited to, and nothing else: no earnings, documents,
- * plan, profile or branch management. Every query is scoped to the branch ids
- * resolved from `branch_staff` — a branch or order id from the client is only
- * ever used to narrow within that set.
+ * The branch-manager API at /api/staff, kept for app builds from before vendor staff
+ * roles. Every request now goes through the same rules as /api/vendor: the caller's
+ * role decides what they may do and their branches limit where. New clients use
+ * /api/vendor/* with /api/vendor/access instead.
  */
 const router = Router();
 
-declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
-  namespace Express {
-    interface Request {
-      managerBranchIds?: string[];
-    }
-  }
-}
+const STAFF_ONLY = { error: 'Branch manager access required' };
 
-async function requireManager(req: Request, res: Response, next: NextFunction) {
-  const user = await prisma.user.findUnique({
-    where: { id: req.user!.sub },
-    select: { id: true, email: true, role: true, emailVerified: true, isSuspended: true }
-  });
-  if (!user || !user.emailVerified || user.isSuspended) {
-    return res.status(403).json({ error: 'Branch manager access required' });
+async function requireStaff(req: Request, res: Response, next: NextFunction) {
+  const actor = await resolveVendorActor(req.user!.sub);
+  if (actor && !actor.isOwner) {
+    req.vendorActor = actor;
+    return next();
   }
-  // Claiming here means anyone invited by their verified email gets access on
-  // their next request, with no separate "accept" step.
-  await claimInvites(user);
-  req.managerBranchIds = await managedBranchIds(user.id);
-  // Gated by holding an active branch (or having signed up as a manager, so one whose
-  // branches were all revoked still sees an empty list): an account can hold several roles.
-  if (req.managerBranchIds.length === 0 && user.role !== 'BRANCH_MANAGER') {
-    return res.status(403).json({ error: 'Branch manager access required' });
+  // Someone who signed up through an invite but was since removed still gets empty
+  // lists rather than an error screen, as before.
+  const user = await prisma.user.findUnique({ where: { id: req.user!.sub }, select: { role: true, isSuspended: true } });
+  if (user && !user.isSuspended && user.role === 'BRANCH_MANAGER') {
+    req.vendorActor = undefined;
+    return next();
   }
-  next();
+  return res.status(403).json(STAFF_ONLY);
 }
 
 router.use(requireAuth, (req, res, next) => {
-  requireManager(req, res, next).catch(next);
+  requireStaff(req, res, next).catch(next);
 });
 
-/** The requested branch if the manager staffs it, else undefined (→ 404). */
-function scope(req: Request, branchId: unknown): string[] | undefined {
-  const allowed = req.managerBranchIds ?? [];
-  if (typeof branchId !== 'string' || !branchId) return allowed;
-  return allowed.includes(branchId) ? [branchId] : undefined;
+/**
+ * The caller as staff, or answer for them: someone removed from every team gets `empty`
+ * on reads (404 on writes), and a missing permission is 403.
+ */
+function actorFor(req: Request, res: Response, need: VendorPermission[], empty?: () => unknown): VendorActor | null {
+  const actor = req.vendorActor;
+  if (!actor) {
+    if (empty) res.json(empty());
+    else res.status(404).json({ error: 'Not found' });
+    return null;
+  }
+  if (!need.some((p) => can(actor, p))) {
+    res.status(403).json(PERMISSION_DENIED);
+    return null;
+  }
+  return actor;
 }
+
+const branchScope = (a: VendorActor) =>
+  a.branchIds === null ? { vendorId: a.vendorId } : { vendorId: a.vendorId, branchId: { in: a.branchIds } };
 
 router.get(
   '/me',
   asyncHandler(async (req, res) => {
+    const actor = req.vendorActor;
+    if (!actor) return res.json({ branches: [] });
     const branches = await prisma.branch.findMany({
-      where: { id: { in: req.managerBranchIds ?? [] } },
+      where: { vendorId: actor.vendorId, ...(actor.branchIds === null ? {} : { id: { in: actor.branchIds } }) },
       select: {
         id: true,
         name: true,
@@ -90,14 +103,14 @@ router.get(
 router.get(
   '/orders',
   asyncHandler(async (req, res) => {
-    const branchIds = scope(req, req.query.branchId);
-    if (!branchIds) return res.status(404).json({ error: 'Branch not found' });
+    const actor = actorFor(req, res, ['orders.view'], () => ({ orders: [] }));
+    if (!actor) return;
+    const scope = requestedBranches(actor, req.query.branchId);
+    if (!scope) return res.status(404).json({ error: 'Branch not found' });
 
     const orders = await prisma.order.findMany({
-      where: { branchId: { in: branchIds } },
+      where: { vendorId: actor.vendorId, ...scope },
       include: {
-        // Name and phone are what delivery needs; email stays with the vendor.
-        consumer: { select: { id: true, name: true, phone: true } },
         listing: { select: { id: true, gasType: true, customName: true } },
         rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
         branch: { select: { id: true, name: true } },
@@ -106,16 +119,19 @@ router.get(
       orderBy: { createdAt: 'desc' },
       take: 200
     });
-    return res.json({ orders: orders.map(hidePin) });
+    // Staff never see the customer's name, phone or email; the delivery address stays.
+    return res.json({ orders: orders.map((o) => hideCustomer(actor, hidePin(o))) });
   })
 );
-
-const branchScope = (req: Request) => ({ branchId: { in: req.managerBranchIds ?? [] } });
 
 // Accept puts a paid order into the rider job pool. Managers no longer pick riders.
 router.post(
   '/orders/:id/accept',
-  asyncHandler(async (req, res) => sendDispatchResult(res, await acceptOrder(req.params.id, branchScope(req))))
+  asyncHandler(async (req, res) => {
+    const actor = actorFor(req, res, ['orders.respond']);
+    if (!actor) return;
+    return sendDispatchResult(res, await acceptOrder(req.params.id, branchScope(actor)));
+  })
 );
 
 // Reject cancels a paid order before pickup and opens a refund ticket for the admins.
@@ -124,9 +140,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const result = rejectSchema.safeParse(req.body ?? {});
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    const actor = actorFor(req, res, ['orders.respond']);
+    if (!actor) return;
     return sendDispatchResult(
       res,
-      await cancelPaidOrder(req.params.id, branchScope(req), { by: 'branch manager', reason: result.data.reason })
+      await cancelPaidOrder(req.params.id, branchScope(actor), { by: 'vendor staff', reason: result.data.reason })
     );
   })
 );
@@ -137,8 +155,10 @@ router.patch(
   asyncHandler(async (req, res) => {
     const result = legacyStatusSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    const actor = actorFor(req, res, ['orders.respond']);
+    if (!actor) return;
     if (result.data.status === 'CANCELLED') {
-      return sendDispatchResult(res, await cancelPaidOrder(req.params.id, branchScope(req), { by: 'branch manager' }));
+      return sendDispatchResult(res, await cancelPaidOrder(req.params.id, branchScope(actor), { by: 'vendor staff' }));
     }
     return res.status(409).json(RIDERS_CHOOSE_JOBS);
   })
@@ -151,19 +171,20 @@ router.get('/riders', (_req, res) => res.status(410).json(RIDERS_CHOOSE_JOBS));
 router.get(
   '/listings',
   asyncHandler(async (req, res) => {
-    const branchIds = scope(req, req.query.branchId);
-    if (!branchIds) return res.status(404).json({ error: 'Branch not found' });
+    const actor = actorFor(req, res, ['stock.update', 'products.edit', 'prices.edit'], () => ({ listings: [] }));
+    if (!actor) return;
+    const scope = requestedBranches(actor, req.query.branchId);
+    if (!scope) return res.status(404).json({ error: 'Branch not found' });
 
     const listings = await prisma.gasListing.findMany({
-      where: { branchId: { in: branchIds } },
+      where: { vendorId: actor.vendorId, ...scope },
       orderBy: { createdAt: 'desc' }
     });
     return res.json({ listings });
   })
 );
 
-// Stock only. Price, sizes and which branch a listing belongs to stay with the
-// vendor owner.
+// Stock only, as old builds use it. Everything else goes through /api/vendor/listings.
 const stockSchema = z.object({ inStock: z.boolean() });
 
 router.patch(
@@ -171,11 +192,11 @@ router.patch(
   asyncHandler(async (req, res) => {
     const result = stockSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    const actor = actorFor(req, res, ['stock.update']);
+    if (!actor) return;
 
-    const listing = await prisma.gasListing.findFirst({
-      where: { id: req.params.id, branchId: { in: req.managerBranchIds ?? [] } }
-    });
-    if (!listing) return res.status(404).json({ error: 'Listing not found' });
+    const listing = await prisma.gasListing.findFirst({ where: { id: req.params.id, vendorId: actor.vendorId } });
+    if (!listing || !inScope(actor, listing.branchId)) return res.status(404).json({ error: 'Listing not found' });
 
     const updated = await prisma.gasListing.update({
       where: { id: listing.id },
@@ -185,8 +206,7 @@ router.patch(
   })
 );
 
-// The "pause orders" switch for a branch the manager runs (a busy day, no gas left,
-// closing early). Hours themselves stay with the owner.
+// The "pause orders" switch for a branch this person works on.
 const pauseSchema = z.object({ acceptingOrders: z.boolean() });
 
 router.patch(
@@ -194,13 +214,16 @@ router.patch(
   asyncHandler(async (req, res) => {
     const result = pauseSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
-    if (!(req.managerBranchIds ?? []).includes(req.params.id)) return res.status(404).json({ error: 'Branch not found' });
-    const branch = await prisma.branch.update({
-      where: { id: req.params.id },
+    const actor = actorFor(req, res, ['branches.pause']);
+    if (!actor) return;
+    const branch = await prisma.branch.findFirst({ where: { id: req.params.id, vendorId: actor.vendorId } });
+    if (!branch || !inScope(actor, branch.id)) return res.status(404).json({ error: 'Branch not found' });
+    const updated = await prisma.branch.update({
+      where: { id: branch.id },
       data: { acceptingOrders: result.data.acceptingOrders },
       select: { id: true, acceptingOrders: true }
     });
-    return res.json({ branch });
+    return res.json({ branch: updated });
   })
 );
 

@@ -8,6 +8,7 @@ import Sidebar from '@/components/dashboard/Sidebar';
 import Topbar from '@/components/dashboard/Topbar';
 import ApprovalBanner from '@/components/dashboard/ApprovalBanner';
 import BillingBanner from '@/components/dashboard/BillingBanner';
+import { VendorAccessProvider } from '@/lib/vendor-access';
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -38,6 +39,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   return (
+    <VendorAccessProvider>
     <div className="flex h-dvh bg-background">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex-1 flex flex-col overflow-hidden">
@@ -51,5 +53,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </main>
       </div>
     </div>
+    </VendorAccessProvider>
   );
 }

@@ -40,6 +40,15 @@ export async function exportUserData(userId: string) {
       analyticsOptIn: true,
       lastActiveAt: true,
       phoneVerifiedAt: true,
+      customerCategory: true,
+      state: true,
+      lga: true,
+      city: true,
+      area: true,
+      signupChannel: true,
+      signupSource: true,
+      signupCampaign: true,
+      household: true,
       createdAt: true,
       updatedAt: true
     }
@@ -147,9 +156,16 @@ export async function exportUserData(userId: string) {
       where: { userId },
       select: { companyName: true, address: true, state: true, city: true, phone: true, status: true, createdAt: true }
     }),
-    prisma.branchStaff.findMany({
+    prisma.vendorStaff.findMany({
       where: { userId },
-      select: { status: true, createdAt: true, branch: { select: { name: true, vendor: { select: { businessName: true } } } } }
+      select: {
+        status: true,
+        createdAt: true,
+        allBranches: true,
+        vendor: { select: { businessName: true } },
+        role: { select: { name: true, permissions: true } },
+        branches: { select: { branch: { select: { name: true } } } }
+      }
     }),
     prisma.device.findMany({
       where: { OR: [{ ownerId: userId }, { members: { some: { userId } } }] },

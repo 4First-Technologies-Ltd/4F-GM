@@ -7,12 +7,20 @@ import { formatNaira } from '@/lib/format';
 import { RIDER_STATUS_BADGE, RIDER_STATUS_LABEL, orderRef } from '@/lib/rider';
 import { AcceptRejectActions } from '@/components/orders/AcceptRejectActions';
 import { orderLabel } from '@/lib/order-label';
+import { useVendorAccess } from '@/lib/vendor-access';
 
 type StatusFilter = 'ALL' | OrderStatus;
 
 const FILTERS: StatusFilter[] = ['ALL', 'CONFIRMED', 'ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'PENDING'];
 
+/**
+ * The business's orders, for the owner and for staff (vendor staff roles). Staff see only
+ * their branches (the server narrows the list), never the customer's name or email, and
+ * the accept/reject buttons only with "Accept or reject orders".
+ */
 export function VendorOrders() {
+  const { can, isOwner } = useVendorAccess();
+  const canRespond = can('orders.respond');
   const [orders, setOrders] = useState<VendorOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,9 +63,11 @@ export function VendorOrders() {
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-foreground">Incoming orders</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Accept a paid order and it goes to riders nearby. The first rider to take it collects it from you.
+          {canRespond
+            ? 'Accept a paid order and it goes to riders nearby. The first rider to take it collects it from you.'
+            : 'Orders for your branches. Someone with the right role accepts them; then a rider collects them.'}
         </p>
-        {!loading && toAccept > 0 && (
+        {!loading && toAccept > 0 && canRespond && (
           <p className="mt-1 text-sm font-medium text-amber-700">
             {toAccept} paid {toAccept === 1 ? 'order needs' : 'orders need'} accepting.
           </p>
@@ -133,7 +143,7 @@ export function VendorOrders() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-border bg-muted/30">
-                {['Order', 'Customer', 'Size × Qty', 'Amount', 'Status', 'Rider / action'].map((h) => (
+                {['Order', isOwner ? 'Customer' : 'Deliver to', 'Size × Qty', 'Amount', 'Status', canRespond ? 'Rider / action' : 'Rider'].map((h) => (
                   <th
                     key={h}
                     className="px-6 py-3 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wide"
@@ -158,10 +168,16 @@ export function VendorOrders() {
                     )}
                   </td>
                   <td className="px-6 py-4 text-sm text-foreground">
-                    {order.consumer.name}
-                    <span className="block max-w-[14rem] truncate text-xs text-muted-foreground">
-                      {order.deliveryAddress}
-                    </span>
+                    {order.customerHidden ? (
+                      <span className="block max-w-[14rem] truncate">{order.deliveryAddress}</span>
+                    ) : (
+                      <>
+                        {order.consumer.name}
+                        <span className="block max-w-[14rem] truncate text-xs text-muted-foreground">
+                          {order.deliveryAddress}
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td className="px-6 py-4 text-sm text-foreground whitespace-nowrap">
                     {orderLabel(order)}
@@ -177,8 +193,10 @@ export function VendorOrders() {
                     </span>
                   </td>
                   <td className="px-6 py-4 text-sm">
-                    {order.status === 'CONFIRMED' ? (
+                    {order.status === 'CONFIRMED' && canRespond ? (
                       <AcceptRejectActions orderId={order.id} api={vendorApi} onDone={load} />
+                    ) : order.status === 'CONFIRMED' ? (
+                      <span className="text-amber-700">Waiting to be accepted</span>
                     ) : order.rider ? (
                       <span className="min-w-0">
                         <span className="flex items-center gap-1.5 font-medium text-foreground">
@@ -195,7 +213,7 @@ export function VendorOrders() {
                           <Clock className="h-4 w-4" aria-hidden="true" />
                           Waiting for a rider
                         </span>
-                        <AcceptRejectActions orderId={order.id} api={vendorApi} onDone={load} canAccept={false} />
+                        {canRespond && <AcceptRejectActions orderId={order.id} api={vendorApi} onDone={load} canAccept={false} />}
                       </div>
                     ) : (
                       <span className="text-muted-foreground">—</span>

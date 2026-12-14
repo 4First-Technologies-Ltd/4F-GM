@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { track } from '@/lib/analytics';
 import { Search, Filter, X, Star, MapPin, Check, Clock } from 'lucide-react';
 import { TiltCard } from '@/components/motion/tilt-card';
 import { PhoneMockup } from '@/components/mobile/phone-mockup';
@@ -124,6 +125,26 @@ export default function MarketplacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [listings, filters, effectiveSort, nearKey]
   );
+
+  // A search counts once the visitor stops typing (data framework §10.1): the term, the filters, how many results.
+  const resultCount = results.length;
+  useEffect(() => {
+    const q = filters.q.trim().toLowerCase();
+    if (q.length < 2) return;
+    const t = setTimeout(() => {
+      const accessoriesOnly = filters.categories.length === 1 && filters.categories[0] === 'accessories';
+      track(accessoriesOnly ? 'accessory_searched' : 'gas_searched', {
+        q: q.slice(0, 60),
+        results: resultCount,
+        categories: filters.categories,
+        gasTypes: filters.gasTypes,
+        state: filters.state || null,
+        sort: effectiveSort
+      });
+    }, 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.q]);
   const brands = useMemo(() => brandsIn(listings), [listings]);
   const chips = chipsFor(filters);
   const count = activeCount(filters);

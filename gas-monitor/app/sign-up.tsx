@@ -12,6 +12,9 @@ import { NetworkStatusDot } from '@/components/network-status-dot';
 import { LegalConsent } from '@/components/legal-consent';
 import { SignUpTabs } from '@/components/signup-tabs';
 import { setReferralCode, useLegalConsent } from '@/lib/legal-consent';
+import { OptionPicker } from '@/components/option-picker';
+import { CATEGORY_LABEL, setSignupAbout, type CustomerCategory } from '@/lib/customerProfile';
+import { NIGERIAN_STATES, stateLabel } from '@/constants/nigeria-states';
 import { BadgeMark } from '@/components/badge-mark';
 import { SocialSignIn } from '@/components/social-sign-in';
 
@@ -98,6 +101,8 @@ function Field({
 
 export default function SignUpScreen() {
   const consent = useLegalConsent();
+  const [aboutCategory, setAboutCategory] = useState<CustomerCategory | null>(null);
+  const [aboutState, setAboutState] = useState<string | null>(null);
   const [consentInvalid, setConsentInvalid] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -202,6 +207,21 @@ export default function SignUpScreen() {
               onChangeText={(t) => setReferralCode(t.toUpperCase())}
               placeholder="e.g. 4FGAB12CD"
               autoCapitalize="characters"
+            />
+            {/* Two optional questions (data framework §4.1), sent with register(). */}
+            <OptionPicker
+              label="You are buying for (optional)"
+              value={aboutCategory}
+              options={(Object.keys(CATEGORY_LABEL) as CustomerCategory[]).map((v) => ({ value: v, label: CATEGORY_LABEL[v] }))}
+              onChange={(v) => { setAboutCategory(v); setSignupAbout({ customerCategory: v }); }}
+              allowNone="Prefer not to say"
+            />
+            <OptionPicker
+              label="State (optional)"
+              value={aboutState}
+              options={NIGERIAN_STATES.map((x) => ({ value: x, label: stateLabel(x) }))}
+              onChange={(v) => { setAboutState(v); setSignupAbout({ state: v }); }}
+              allowNone="Prefer not to say"
             />
           </View>
 

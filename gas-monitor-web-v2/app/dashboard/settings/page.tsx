@@ -4,11 +4,39 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
-import { authApi, type ReauthProof, type UpdateProfilePayload } from '@/lib/api';
+import { authApi, type DeletionCheck, type ReauthProof, type UpdateProfilePayload } from '@/lib/api';
+import { DangerConfirm } from '@/components/common/DangerConfirm';
 import { needsProviderConfirm, ProviderConfirm } from '@/components/auth/ProviderConfirm';
 import { Button } from '@/components/motion/button/base';
 import { Input } from '@/components/motion/input';
 import { AlertCircle, Check } from 'lucide-react';
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** Plain-language list of what deleting this account removes, from GET /api/auth/me/deletion-check. */
+function deletionEffects(c: DeletionCheck): string[] {
+  const out = [
+    'You are signed out everywhere and can never sign in to this account again.',
+    'Your name, email, phone, profile picture, saved addresses, saved items and alerts are removed.',
+    'Any free deliveries and your invite code are lost.'
+  ];
+  if (c.business) {
+    const b = c.business;
+    out.push(
+      `${b.name} leaves 4FG: ${plural(b.listings, 'product')}${b.services ? ` and ${plural(b.services, 'service')}` : ''} stop showing and ${plural(b.branches, 'open branch')} ${b.branches === 1 ? 'is' : 'are'} closed.`,
+      'Business documents, bank details, logo and product photos are deleted, and any subscription ends.'
+    );
+    if (b.staff > 0) out.push(`${plural(b.staff, 'staff member')} ${b.staff === 1 ? 'loses' : 'lose'} access to the business straight away.`);
+  }
+  if (c.rider) out.push('Your rider profile closes: you stop receiving delivery jobs and your bank details are deleted.');
+  if (c.company) {
+    out.push(
+      `${c.company.name} closes${c.company.riders ? `: its ${plural(c.company.riders, 'rider')} ${c.company.riders === 1 ? 'leaves' : 'leave'} the fleet, and any approved through the company go back to waiting for approval` : ''}.`
+    );
+  }
+  if (c.staffPlaces > 0) out.push(`You leave the ${c.staffPlaces === 1 ? 'business team' : `${c.staffPlaces} business teams`} you work for.`);
+  return out;
+}
 
 type PrefKey = 'pushEnabled' | 'emailNotifEnabled' | 'smsAlertsEnabled';
 
@@ -122,6 +150,7 @@ export default function SettingsPage() {
   const [deletePassword, setDeletePassword] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteCheck, setDeleteCheck] = useState<DeletionCheck | null>(null);
   const { user, logout, updateProfile } = useAuth();
   const router = useRouter();
 
@@ -153,9 +182,22 @@ export default function SettingsPage() {
     router.push('/');
   }
 
-  async function handleDelete(e: React.FormEvent) {
-    e.preventDefault();
-    await deleteWith({ password: deletePassword });
+  // Deleting starts by reading what it would remove (and anything stopping it) from the server.
+  function openDelete() {
+    setDeleting(true);
+    setDeleteCheck(null);
+    setDeletePassword('');
+    setDeleteError(null);
+    authApi
+      .deletionCheck()
+      .then(setDeleteCheck)
+      .catch((err) => setDeleteError(err instanceof Error ? err.message : 'Could not check your account. Try again.'));
+  }
+
+  function closeDelete() {
+    setDeleting(false);
+    setDeletePassword('');
+    setDeleteError(null);
   }
 
   /** A password, or for Google/Apple-only accounts a fresh sign-in with that provider. */
@@ -242,60 +284,58 @@ export default function SettingsPage() {
       <div className="rounded-2xl bg-card border border-destructive/30 p-6 md:p-8">
         <h2 className="text-xl font-semibold text-foreground mb-2">Delete account</h2>
         <p className="text-sm text-muted-foreground mb-4">
-          {user.role === 'CONSUMER'
-            ? 'Removes your personal details, saved addresses and sessions. Past orders are kept as anonymous financial records.'
-            : 'Removes your personal details, documents, bank details, photos and sessions, and takes your listings off the marketplace. Past orders and payout records are kept as anonymous financial records.'}{' '}
-          This cannot be undone.
+          Permanently closes this account{user.role === 'CONSUMER' ? '' : ' and everything it runs on 4FG'}. You&rsquo;ll see exactly
+          what goes before anything happens. This cannot be undone.
         </p>
-        {!deleting ? (
-          <Button type="button" variant="outline" size="sm" onClick={() => setDeleting(true)}>
-            Delete my account
-          </Button>
-        ) : (
-          <form onSubmit={handleDelete} noValidate className="space-y-4 max-w-sm">
-            {needsProviderConfirm(user) ? (
-              <ProviderConfirm user={user} onProof={deleteWith} onError={setDeleteError} disabled={deleteBusy} />
-            ) : (
-              <Input
-                label="Enter your password to confirm"
-                id="delete-password"
-                type="password"
-                value={deletePassword}
-                onChange={setDeletePassword}
-                error={false}
-                required
-                classNames={{ root: 'w-full' }}
-              />
-            )}
-            {deleteError && (
-              <div className="text-sm text-destructive flex items-start gap-2" role="alert">
-                <AlertCircle className="h-4 w-4 flex-shrink-0 mt-0.5" />
-                <div>{deleteError}</div>
-              </div>
-            )}
-            <div className="flex gap-2">
-              {!needsProviderConfirm(user) && (
-                <Button type="submit" variant="primary" size="sm" disabled={!deletePassword || deleteBusy}>
-                  {deleteBusy ? 'Deleting…' : 'Permanently delete'}
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={deleteBusy}
-                onClick={() => {
-                  setDeleting(false);
-                  setDeletePassword('');
-                  setDeleteError(null);
-                }}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
-        )}
+        <Button type="button" variant="outline" size="sm" onClick={openDelete}>
+          Delete my account…
+        </Button>
       </div>
+
+      <DangerConfirm
+        open={deleting}
+        onClose={closeDelete}
+        title="Delete your account?"
+        intro="This is permanent. 4FG support cannot bring the account back afterwards."
+        loading={!deleteCheck && !deleteError}
+        blocker={deleteCheck?.blocker?.message ?? null}
+        happens={deleteCheck ? deletionEffects(deleteCheck) : []}
+        stays={[
+          'Past orders, payments and payouts, kept without your name as financial records we must hold by law.',
+          'Want a copy of your data? Use "Download my data" on this page first.'
+        ]}
+        confirmWord="DELETE"
+        acknowledge="I understand this account and everything listed above will be gone for good."
+        confirmLabel="Delete my account"
+        busy={deleteBusy}
+        error={deleteCheck ? deleteError : null}
+        onConfirm={needsProviderConfirm(user) ? undefined : () => void deleteWith({ password: deletePassword })}
+        extraReady={!!deletePassword}
+        extra={(ready) =>
+          needsProviderConfirm(user) ? (
+            <div className="space-y-1">
+              <p className="text-sm text-foreground">Last step: sign in again to prove it&rsquo;s you. The account is deleted straight after.</p>
+              <ProviderConfirm user={user} onProof={deleteWith} onError={setDeleteError} disabled={!ready || deleteBusy} />
+            </div>
+          ) : (
+            <Input
+              label="Your password"
+              id="delete-password"
+              type="password"
+              value={deletePassword}
+              onChange={setDeletePassword}
+              error={false}
+              required
+              classNames={{ root: 'w-full' }}
+            />
+          )
+        }
+      />
+      {deleting && !deleteCheck && deleteError && (
+        <p className="text-sm text-destructive" role="alert">
+          {deleteError}
+        </p>
+      )}
 
       <p className="text-xs text-muted-foreground">
         Your name, phone number and business details live under{' '}

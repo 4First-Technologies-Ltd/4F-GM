@@ -12,6 +12,8 @@ import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { LogoEmblem } from '@/components/site/Logo';
 import { StateCityFields } from '@/components/vendor/StateCityFields';
+import { LocationPicker } from '@/components/maps/LocationPicker';
+import type { LatLng } from '@/lib/api';
 import { RiderDetailsFields } from '@/components/rider/RiderDetailsFields';
 import { CompanyDetailsFields } from '@/components/company/CompanyDetailsFields';
 
@@ -60,6 +62,7 @@ function BecomeContent() {
   const [address, setAddress] = useState('');
   const [stateName, setStateName] = useState('');
   const [city, setCity] = useState('');
+  const [point, setPoint] = useState<LatLng | null>(null);
   const [rcNumber, setRcNumber] = useState('');
   const [vehicleType, setVehicleType] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
@@ -108,7 +111,8 @@ function BecomeContent() {
           city: city.trim(),
           phone: phone.trim(),
           rcNumber: rcNumber.trim(),
-          plan: DEFAULT_VENDOR_PLAN
+          plan: DEFAULT_VENDOR_PLAN,
+          ...(point ? { lat: point.lat, lng: point.lng } : {})
         });
       } else if (role === 'RIDER') {
         await riderApi.createProfile({
@@ -178,6 +182,15 @@ function BecomeContent() {
                 onStateChange={setStateName}
                 onCityChange={setCity}
                 required
+                disabled={submitting}
+              />
+              <LocationPicker
+                label="Your shop on the map"
+                value={point}
+                onChange={setPoint}
+                address={address}
+                city={city}
+                state={stateName}
                 disabled={submitting}
               />
               <Input

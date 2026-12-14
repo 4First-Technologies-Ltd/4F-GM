@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { authApi } from '@/lib/api';
+import { clearVendorAccess } from '@/lib/vendorAccess';
 import { getSavedUser } from '@/lib/storage';
 import { RoleSwitcher, useCanSwitchRole } from '@/components/role-switcher';
 
@@ -123,6 +124,7 @@ export default function VendorLayout() {
         style: 'destructive',
         onPress: async () => {
           await authApi.logout();
+          clearVendorAccess();
           router.replace('/sign-in');
         },
       },
@@ -231,6 +233,18 @@ export default function VendorLayout() {
                 label="Branches"
                 active={activeRoute === 'branches'}
                 onPress={() => navigate('branches')}
+              />
+              <NavItem
+                icon="person.fill"
+                label="Team"
+                active={activeRoute === 'team'}
+                onPress={() => navigate('team')}
+              />
+              <NavItem
+                icon="envelope.fill"
+                label="4FG Support"
+                active={activeRoute === 'support'}
+                onPress={() => navigate('support')}
               />
               <NavItem
                 icon="gearshape.fill"

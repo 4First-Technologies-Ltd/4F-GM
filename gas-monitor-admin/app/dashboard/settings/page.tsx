@@ -9,6 +9,7 @@ import { ROLE_GRANTS, ROLE_LABEL, type AdminRole } from '@/admin/permissions/per
 import type { PlatformSettings } from '@/admin/modules/types';
 import { formatNaira } from '@/admin/primitives/format';
 import { BillingSettings } from './billing-settings';
+import { DeliveryPricingSettings } from './delivery-pricing-settings';
 
 /**
  * Settings — real, backed by the PlatformSettings singleton.
@@ -366,6 +367,8 @@ export default function SettingsPage() {
               </div>
             )}
           </section>
+
+          <DeliveryPricingSettings canEdit={canEdit} />
 
           <BillingSettings canEdit={canEdit} />
 

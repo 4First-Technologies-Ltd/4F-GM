@@ -40,7 +40,7 @@ export async function getRoleStatuses(userId: string): Promise<RoleStatus[]> {
     prisma.vendorProfile.findUnique({ where: { userId }, select: { status: true } }),
     prisma.riderProfile.findUnique({ where: { userId }, select: RIDER_STATUS_SELECT }),
     prisma.logisticsCompany.findUnique({ where: { userId }, select: { status: true } }),
-    prisma.branchStaff.count({ where: { userId, status: 'ACTIVE' } })
+    prisma.vendorStaff.count({ where: { userId, status: 'ACTIVE', vendor: { user: { isSuspended: false } } } })
   ]);
 
   const vendorStatus = vendor?.status ?? 'NOT_REGISTERED';
@@ -53,7 +53,8 @@ export async function getRoleStatuses(userId: string): Promise<RoleStatus[]> {
     { role: 'RIDER', status: riderStatus, canSwitch: usable(riderStatus) },
     { role: 'LOGISTICS_COMPANY', status: companyStatus, canSwitch: usable(companyStatus) }
   ];
-  // Managers are invited, never self-registered: show the role only to someone who holds it.
+  // BRANCH_MANAGER stands for "staff of a business" (vendor staff roles). Staff are invited,
+  // never self-registered: show the role only to someone who holds it.
   if (staff > 0) out.push({ role: 'BRANCH_MANAGER', status: 'ACTIVE', canSwitch: true });
   return out;
 }

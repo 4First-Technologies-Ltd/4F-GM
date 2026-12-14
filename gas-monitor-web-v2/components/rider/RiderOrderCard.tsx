@@ -16,6 +16,7 @@ import {
 } from '@/lib/rider';
 import { AdvanceOrderButton } from './AdvanceOrderButton';
 import { orderLabel } from '@/lib/order-label';
+import { clock, useSecondsLeft } from '@/lib/countdown';
 
 export function RiderOrderCard({
   order,
@@ -27,6 +28,9 @@ export function RiderOrderCard({
   /** Show the next-step button and quick call/navigate links (active deliveries only). */
   showActions?: boolean;
 }) {
+  // Open bidding: the customer is still paying the rest of the agreed fare, so the rider cannot collect yet.
+  const awaitingTopUp = order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED';
+  const topUpLeft = useSecondsLeft(awaitingTopUp ? order.topUpDueAt : null);
   const hasAction = showActions && nextRiderAction(order.status) !== null;
   const date = new Date(order.updatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
   const pickup = pickupAddress(order);
@@ -67,6 +71,14 @@ export function RiderOrderCard({
         </span>
       </div>
 
+      {awaitingTopUp && (
+        <p className="mt-3 rounded-lg bg-amber-100/60 px-3 py-2 text-sm text-amber-800" role="status">
+          The job is yours{order.agreedFare != null && <> at {formatNaira(order.agreedFare)}</>}. The customer is paying the
+          difference{topUpLeft != null && topUpLeft > 0 && <> ({clock(topUpLeft)} left)</>}. Don&apos;t collect yet: if they don&apos;t
+          pay in time, the job goes back to the pool.
+        </p>
+      )}
+
       <dl className="mt-4 space-y-2 text-sm">
         <div className="flex items-start gap-2.5">
           <Store className="h-4 w-4 mt-0.5 flex-shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -98,7 +110,9 @@ export function RiderOrderCard({
 
       {hasAction && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          <AdvanceOrderButton order={order} onDone={onChanged ?? (() => {})} className="flex-1 min-w-[10rem]" />
+          {!awaitingTopUp && (
+            <AdvanceOrderButton order={order} onDone={onChanged ?? (() => {})} className="flex-1 min-w-[10rem]" />
+          )}
           <a
             href={mapsUrl(navTo)}
             target="_blank"
