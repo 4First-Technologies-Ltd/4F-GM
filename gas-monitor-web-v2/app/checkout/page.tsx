@@ -24,10 +24,15 @@ import {
 import { findListing, priceFor } from '@/lib/marketplace';
 import { quoteByAmount, quoteByKg, MIN_LOOSE_KG, MAX_LOOSE_KG } from '@/lib/looseOrder';
 import { SellerMark } from '@/components/marketplace/SellerMark';
+import { UseMyLocation, fareNote, useDeliveryFare, type Point } from '@/components/checkout/DeliveryLocation';
+import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, fareToPay, type FareChoiceValue } from '@/components/checkout/FareChoice';
 
 const AREAS = ['Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Other'];
 
 type CheckoutMode = 'guest' | 'signin' | 'signup';
+
+/** Vendor listings (gas or accessory) carry a kind; platform products (the 4FG Monitor) do not. */
+const isVendorListingItem = (l: Listing | undefined) => !!l?.kind;
 
 function CheckoutContent() {
   const searchParams = useSearchParams();
@@ -94,6 +99,15 @@ function CheckoutContent() {
   const [address, setAddress] = useState('');
   const [area, setArea] = useState(AREAS[0]);
   const [notes, setNotes] = useState('');
+  // Delivery is priced by distance (backend lib/deliveryPricing.ts): the browser's location, else the address looked up.
+  const [point, setPoint] = useState<Point | null>(null);
+  const [placeText, setPlaceText] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? `${address.trim()}, ${area}` : ''), 600);
+    return () => window.clearTimeout(t);
+  }, [address, area]);
+  // Vendor listings only: the 4FG Monitor keeps its own admin-set fee.
+  const fare = useDeliveryFare(item?.kind ? item.id : null, placeText, point);
 
   const [billingSame, setBillingSame] = useState(true);
   const [billingName, setBillingName] = useState('');
@@ -116,6 +130,8 @@ function CheckoutContent() {
   const [promoCode, setPromoCode] = useState('');
   const [useFree, setUseFree] = useState(false);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
+  // Open bidding (only while switched on): the fare offered to riders, or "riders name their price".
+  const [fareChoice, setFareChoice] = useState<FareChoiceValue>(DEFAULT_FARE_CHOICE);
   useEffect(() => {
     let cancelled = false;
     ordersApi
@@ -235,8 +251,13 @@ function CheckoutContent() {
   const isAccessory = item.kind === 'ACCESSORY';
   const maxQty = isAccessory && item.stockQty != null ? Math.max(1, Math.min(MAX_QUANTITY, item.stockQty)) : MAX_QUANTITY;
   const subtotal = buy === 'size' ? unitPrice * quantity : loose.gasCost;
-  const deliveryFee = item.deliveryFee ?? DELIVERY_FEE;
+  // The minimum fare for this trip once known; the server charges the same at checkout.
   const isGuest = !user;
+  const biddingQuote = isVendorListingItem(item) && fare.quote?.bidding ? fare.quote : null;
+  const deliveryFee =
+    (biddingQuote ? fareToPay(biddingQuote, fareChoice) : isVendorListingItem(item) ? fare.quote?.minFare : undefined) ??
+    item.deliveryFee ??
+    DELIVERY_FEE;
   // The server quote (promo, free delivery) wins once it arrives; guests pay the list price.
   const activeQuote = !isGuest ? quote : null;
   const total = activeQuote ? activeQuote.totalAmount : subtotal + deliveryFee;
@@ -246,7 +267,10 @@ function CheckoutContent() {
     ...(isVendorListing ? { listingId: item.id } : { product: 'MONITOR' as const }),
     ...(buy === 'size'
       ? { cylinderSize: size, quantity }
-      : { cylinderSize: 'Loose', quantity: 1, ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) })
+      : { cylinderSize: 'Loose', quantity: 1, ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) }),
+    ...(point ? { deliveryLat: point.lat, deliveryLng: point.lng } : {}),
+    ...(placeText ? { deliveryAddress: placeText } : {}),
+    ...fareFields(biddingQuote, fareChoice, false)
   };
 
   async function handleSignin(e: FormEvent) {
@@ -334,6 +358,8 @@ function CheckoutContent() {
               ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost })
             }),
         deliveryAddress: composedAddress,
+        ...(point ? { deliveryLat: point.lat, deliveryLng: point.lng } : {}),
+        ...fareFields(biddingQuote, fareChoice, isGuest),
         ...(provider ? { paymentProvider: provider } : {}),
         ...(!isGuest && promoCode && !activeQuote?.promoError ? { promoCode } : {}),
         ...(!isGuest && useFree && activeQuote?.freeDelivery ? { useFreeDelivery: true } : {})
@@ -760,6 +786,7 @@ function CheckoutContent() {
                   placeholder="Street, building, apartment"
                   classNames={{ root: 'w-full mt-4' }}
                 />
+                {isVendorListingItem(item) && <UseMyLocation point={point} onChange={setPoint} />}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
                 <div>
@@ -1102,6 +1129,10 @@ function CheckoutContent() {
             <p className="border-b border-border py-4 text-xs text-muted-foreground">Have a promo code? Sign in to use it.</p>
           )}
 
+          {biddingQuote && (
+            <FareChoice key={`${biddingQuote.minFare}-${biddingQuote.maxFare}`} quote={biddingQuote} value={fareChoice} onChange={setFareChoice} guest={isGuest} />
+          )}
+
           {/* Totals */}
           <dl className="py-6 space-y-3 border-b border-border">
             <div className="flex justify-between">
@@ -1115,7 +1146,11 @@ function CheckoutContent() {
               <dd className="text-sm font-medium text-foreground">{formatNaira(subtotal)}</dd>
             </div>
             <div className="flex justify-between">
-              <dt className="text-sm text-muted-foreground">Delivery fee</dt>
+              <dt className="text-sm text-muted-foreground">
+                Delivery fee
+                {isVendorListingItem(item) && fareNote(fare.quote) && <span className="ml-1 text-xs">· {fareNote(fare.quote)}</span>}
+                {fare.error && <span className="block text-xs text-destructive">{fare.error}</span>}
+              </dt>
               <dd className={`text-sm font-medium ${activeQuote?.freeDelivery ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
                 {formatNaira(deliveryFee)}
               </dd>

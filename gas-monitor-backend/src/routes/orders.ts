@@ -16,6 +16,8 @@ import { reviewSchema, ReviewError, submitReview } from '../lib/reviews';
 import { ChatError, listMessages, messageSchema, sendMessage, trackingFor } from '../lib/orderChat';
 import { chatLimiter } from '../lib/security';
 import { refundFreeDeliveryCredit, useFreeDeliveryCredit } from '../lib/referrals';
+import { fareColumns } from '../lib/deliveryNegotiation';
+import { getOrCreateSettings } from '../lib/settings';
 import {
   GatewayError,
   defaultGateway,
@@ -39,6 +41,7 @@ import {
   type PricedLine,
   type PricedOrder
 } from '../lib/pricing';
+import { feeFor, pricingSnapshot, publicQuote, quoteDelivery, withDeliveryFee, type DeliveryQuote } from '../lib/deliveryPricing';
 
 const router = Router();
 
@@ -207,6 +210,15 @@ const orderItemShape = {
     .max(MAX_CART_LINES, `A cart can hold up to ${MAX_CART_LINES} items`)
     .optional(),
   deliveryAddress: z.string().min(5),
+  /** Where the delivery goes (device location or the saved address's). Omitted: the address text is geocoded. */
+  deliveryLat: z.number().min(-90).max(90).optional(),
+  deliveryLng: z.number().min(-180).max(180).optional(),
+  /** The customer's delivery fare offer, whole naira, between the quote's minimum and maximum. Omitted: the minimum. */
+  deliveryOffer: z.number().int().positive().optional(),
+  /** Open bidding: OFFER (default) = riders see the customer's fare; OPEN = riders name their price (the minimum is paid now). */
+  fareMode: z.enum(['OFFER', 'OPEN']).optional(),
+  /** OFFER only: the first rider to accept the fare takes the job (default true; old apps rely on it). */
+  autoAcceptRider: z.boolean().optional(),
   /** The gateway the customer chose (see GET /payment-providers). Omitted by older clients: the default is used. */
   paymentProvider: z.string().optional(),
   /** A promo code (lib/promos.ts). Signed-in checkout only. */
@@ -239,7 +251,41 @@ function checkOrderItem(item: OrderItem, ctx: z.RefinementCtx) {
   }
 }
 
-async function priceOrder(item: OrderItem, buyerEmail: string): Promise<PricedOrder> {
+/** A priced order with its delivery fare (vendor orders; platform products keep their fixed fee). */
+type Priced = PricedOrder & { delivery?: { quote: DeliveryQuote; fee: number } };
+
+async function priceOrder(item: OrderItem, buyerEmail: string): Promise<Priced> {
+  const priced = await priceGoods(item, buyerEmail);
+  if (!priced.vendorId) return priced;
+  const quote = await quoteDelivery({
+    vendorId: priced.vendorId,
+    branchId: priced.branchId,
+    destination: { lat: item.deliveryLat, lng: item.deliveryLng, address: item.deliveryAddress }
+  });
+  const fee = feeFor(quote, item.fareMode === 'OPEN' ? undefined : item.deliveryOffer);
+  return { ...withDeliveryFee(priced, fee), delivery: { quote, fee } };
+}
+
+/** Whether this order is negotiated (vendor orders while bidding is switched on). */
+async function biddingOn(priced: Priced) {
+  return !!priced.delivery && (await getOrCreateSettings()).deliveryBiddingEnabled;
+}
+
+/** The delivery columns frozen on a new order. */
+function deliveryColumns(priced: Priced, item: OrderItem, opts: { bidding: boolean; guest: boolean }) {
+  const d = priced.delivery;
+  if (!d) return {};
+  return {
+    ...fareColumns({ bidding: opts.bidding, fee: d.fee, guest: opts.guest, fareMode: item.fareMode, autoAccept: item.autoAcceptRider }),
+    deliveryLat: d.quote.destination?.lat ?? null,
+    deliveryLng: d.quote.destination?.lng ?? null,
+    deliveryDistanceKm: d.quote.distanceKm,
+    deliveryMinFare: d.quote.minFare,
+    deliveryPricing: pricingSnapshot(d.quote, d.fee)
+  };
+}
+
+async function priceGoods(item: OrderItem, buyerEmail: string): Promise<PricedOrder> {
   if (item.items) return priceCart(item.items, isReviewerEmail(buyerEmail));
   const cylinderSize = item.cylinderSize!;
   const quantity = item.quantity!;
@@ -257,7 +303,7 @@ async function priceOrder(item: OrderItem, buyerEmail: string): Promise<PricedOr
 }
 
 /** Prices the order, or answers the request with the pricing error. */
-async function priceOrRespond(item: OrderItem, buyerEmail: string, res: Response): Promise<PricedOrder | null> {
+async function priceOrRespond(item: OrderItem, buyerEmail: string, res: Response): Promise<Priced | null> {
   try {
     return await priceOrder(item, buyerEmail);
   } catch (err) {
@@ -406,6 +452,7 @@ router.post(
       discounted = await applyDiscounts(priced, { userId: user.id, promoCode: result.data.promoCode || undefined, freeDelivery: false });
     }
     const totalAmount = discounted?.totalAmount ?? priced.totalAmount;
+    const bidding = await biddingOn(priced);
 
     // Create order in PENDING state first so we have an ID for the reference
     let order;
@@ -425,6 +472,7 @@ router.post(
             discountAmount: discounted?.discountAmount ?? 0,
             freeDeliveryUsed,
             deliveryAddress,
+            ...deliveryColumns(priced, result.data, { bidding, guest: false }),
             deliveryPin: newDeliveryPin(),
             status: 'PENDING',
             ...(lines.length ? { items: { create: lines } } : {})
@@ -502,7 +550,11 @@ router.post(
       discountAmount: d.discountAmount,
       totalAmount: d.totalAmount,
       freeDeliveryCredits: user.freeDeliveryCredits,
-      promoError
+      promoError,
+      // Vendor orders: the fare range for this trip (null for platform products).
+      delivery: priced.delivery
+        ? { ...publicQuote(priced.delivery.quote), fee: priced.delivery.fee, bidding: await biddingOn(priced) }
+        : null
     });
   })
 );
@@ -562,7 +614,8 @@ router.post(
           password: await bcrypt.hash(randomUUID(), 10),
           passwordSet: false,
           role: 'CONSUMER',
-          emailVerified: false
+          emailVerified: false,
+          signupChannel: 'guest_checkout'
         }
       });
     }
@@ -579,6 +632,7 @@ router.post(
         totalAmount,
         deliveryFee: priced.deliveryFee ?? 0,
         deliveryAddress,
+        ...deliveryColumns(priced, result.data, { bidding: await biddingOn(priced), guest: true }),
         deliveryPin: newDeliveryPin(),
         status: 'PENDING',
         ...(lines.length ? { items: { create: lines } } : {})

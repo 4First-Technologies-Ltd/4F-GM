@@ -40,7 +40,8 @@ export const ticketsModule: ResourceConfig<TicketRow> = {
         <>
           <span className="adm-muted">#{t.number}</span> {t.subject}
           <span className="adm-td-sub">
-            {t.requesterName} · {humaniseEnum(t.category)}
+            {t.vendor ? `${t.vendor.businessName} · ${t.requesterName}${t.openedByRole ? ` (${t.openedByRole})` : ''}` : t.requesterName} ·{' '}
+            {humaniseEnum(t.category)}
           </span>
         </>
       )
@@ -115,7 +116,7 @@ export const ticketsModule: ResourceConfig<TicketRow> = {
       label: 'Category',
       type: 'select',
       secondary: true,
-      options: ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'OTHER'].map((v) => ({
+      options: ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'MEASUREMENT', 'ACCESSORY', 'SERVICE', 'SAFETY', 'OTHER'].map((v) => ({
         value: v,
         label: humaniseEnum(v)
       }))
@@ -126,10 +127,17 @@ export const ticketsModule: ResourceConfig<TicketRow> = {
       type: 'select',
       secondary: true,
       options: [{ value: 'breached', label: 'First reply overdue' }]
+    },
+    {
+      key: 'source',
+      label: 'From',
+      type: 'select',
+      secondary: true,
+      options: [{ value: 'business', label: 'Businesses (dashboard)' }]
     }
   ],
 
-  search: { placeholder: 'Search subject, requester or #number…' },
+  search: { placeholder: 'Search subject, requester, business or #number…' },
   defaultSort: { field: 'lastMessageAt', direction: 'desc' },
   rowHref: (t) => `/dashboard/support/${t.id}`,
 

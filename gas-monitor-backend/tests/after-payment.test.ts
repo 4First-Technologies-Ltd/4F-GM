@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
   order: { findUnique: vi.fn(), updateMany: vi.fn() },
   vendorProfile: { findUnique: vi.fn() },
-  branchStaff: { findMany: vi.fn() },
+  vendorStaff: { findMany: vi.fn() },
   notification: { createMany: vi.fn() },
   pushToken: { findMany: vi.fn() }
 }));
@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.pushToken.findMany.mockResolvedValue([]);
   db.vendorProfile.findUnique.mockResolvedValue({ userId: 'vendor-user' });
-  db.branchStaff.findMany.mockResolvedValue([{ userId: 'manager-user' }]);
+  db.vendorStaff.findMany.mockResolvedValue([{ userId: 'manager-user' }]);
 });
 
 describe('after payment', () => {

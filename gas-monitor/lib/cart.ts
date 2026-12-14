@@ -1,3 +1,4 @@
+import { track } from './analytics';
 import { useSyncExternalStore } from 'react';
 import * as SecureStore from 'expo-secure-store';
 
@@ -118,11 +119,14 @@ export function addToCart(
     });
   }
   set({ supplierKey: item.supplierKey, supplierName: item.supplierName, lines });
+  track(item.kind === 'ACCESSORY' ? 'accessory_added_to_cart' : 'gas_added_to_cart', { listingId: item.listingId, size: item.size, quantity });
   return { ok: true };
 }
 
 export function setLineQuantity(listingId: string, size: string, quantity: number) {
   if (!cart) return;
+  const line = cart.lines.find((l) => l.listingId === listingId && l.size === size);
+  if (line && quantity <= 0) track(line.kind === 'ACCESSORY' ? 'accessory_removed_from_cart' : 'gas_removed_from_cart', { listingId, size, quantity: line.quantity });
   set({
     ...cart,
     lines: cart.lines

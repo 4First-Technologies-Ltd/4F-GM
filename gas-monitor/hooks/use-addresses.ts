@@ -26,8 +26,8 @@ export function useAddresses() {
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
   /** Rejects with the API error so the caller can show it. Returns the new address. */
-  const add = useCallback(async (label: string, fullAddress: string) => {
-    const created = await addressApi.create({ label, fullAddress, isDefault: addresses.length === 0 });
+  const add = useCallback(async (label: string, fullAddress: string, at?: { lat: number; lng: number } | null) => {
+    const created = await addressApi.create({ label, fullAddress, isDefault: addresses.length === 0, ...(at ?? {}) });
     await reload();
     return created;
   }, [addresses.length, reload]);

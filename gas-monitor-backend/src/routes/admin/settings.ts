@@ -71,7 +71,23 @@ const patchSchema = z.object({
   subscriptionTrialDays: z.number().int().min(0).max(180).optional(),
   subscriptionGraceDays: z.number().int().min(0).max(60).optional(),
   // Platform's cut of a service call-out fee.
-  serviceCalloutCommissionPercent: z.number().min(0).max(100).optional()
+  serviceCalloutCommissionPercent: z.number().min(0).max(100).optional(),
+  // Delivery fares (lib/deliveryPricing.ts): the default rule; zones override base, per-km and minimum.
+  deliveryBaseFare: z.number().int('Fares are whole naira').min(0).max(1_000_000).optional(),
+  deliveryPerKmFare: z.number().int('Fares are whole naira').min(0).max(100_000).optional(),
+  deliveryMinFare: z.number().int('Fares are whole naira').min(100, 'The minimum fare must be at least ₦100').max(1_000_000).optional(),
+  deliveryFallbackFare: z.number().int('Fares are whole naira').min(100, 'The fallback fare must be at least ₦100').max(1_000_000).optional(),
+  deliveryRoadFactor: z.number().min(1, 'Road factor cannot be below 1').max(3).optional(),
+  deliveryRecommendedUpliftPercent: z.number().int().min(0).max(200).optional(),
+  deliveryMaxFareMultiplier: z.number().min(1, 'The maximum multiplier cannot be below 1').max(10).optional(),
+  deliveryRoundTo: z.number().int().min(1).max(1000).optional(),
+  deliveryMaxDistanceKm: z.number().min(0).max(1000).optional(),
+  // Open bidding (lib/deliveryNegotiation.ts).
+  deliveryBiddingEnabled: z.boolean().optional(),
+  deliveryOfferTtlSec: z.number().int().min(30, 'Offers need at least 30 seconds').max(1800).optional(),
+  deliveryNegotiationWindowMin: z.number().int().min(1).max(120).optional(),
+  deliveryMaxCounterRounds: z.number().int().min(0).max(10).optional(),
+  deliveryTopUpWindowSec: z.number().int().min(60, 'Give customers at least a minute to pay').max(3600).optional()
 });
 
 router.patch(

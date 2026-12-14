@@ -6,12 +6,12 @@ import { asyncHandler } from '../lib/asyncHandler';
 import { issueTokenPair } from '../lib/auth';
 import { LEGAL_VERSION } from '../lib/legal';
 import { validatePassword } from '../lib/password';
-import { inviteTokenHash } from '../lib/staff';
+import { inviteTokenHash, scopeLabel } from '../lib/staff';
 import { inviteLimiter } from '../lib/security';
 
 /**
- * Public, unauthenticated: how an invited branch manager gets their account.
- * Mounted at /api/staff/invite and deliberately NOT behind the manager gate.
+ * Public, unauthenticated: how an invited staff member (vendor staff roles) gets their
+ * account. Mounted at /api/staff/invite and deliberately NOT behind the staff gate.
  *
  * The invite email carries a one-time token (only its hash is stored). Holding it
  * proves the invitee owns the address, so no separate email verification is
@@ -24,11 +24,20 @@ const INVALID = 'This invitation link is invalid or has expired. Ask the vendor 
 /** The live invite behind a raw token, or null. */
 async function findInvite(token: string) {
   if (!/^[A-Za-z0-9_-]{20,128}$/.test(token)) return null;
-  return prisma.branchStaff.findFirst({
+  return prisma.vendorStaff.findFirst({
     where: { tokenHash: inviteTokenHash(token), status: 'INVITED', expiresAt: { gt: new Date() } },
-    include: { branch: { select: { name: true, isActive: true, vendor: { select: { businessName: true } } } } }
+    include: {
+      vendor: { select: { businessName: true } },
+      role: { select: { name: true } },
+      branches: { select: { branch: { select: { name: true } } } }
+    }
   });
 }
+
+type Invite = NonNullable<Awaited<ReturnType<typeof findInvite>>>;
+
+/** "Ikeja, Lekki" or "All branches". Older pages show it as the branch name. */
+const scopeOf = (i: Invite) => scopeLabel(i.allBranches, i.branches.map((b) => b.branch.name).sort());
 
 /** What the accept page shows before the manager commits. */
 router.get(
@@ -45,8 +54,10 @@ router.get(
     return res.json({
       invite: {
         email: invite.email,
-        branchName: invite.branch.name,
-        businessName: invite.branch.vendor.businessName,
+        branchName: scopeOf(invite),
+        scope: scopeOf(invite),
+        roleName: invite.role.name,
+        businessName: invite.vendor.businessName,
         // Tells the page whether to ask for a password or just link the branch.
         accountExists: !!existing,
         // Any existing account can take the branch as an extra role: the link went to its verified inbox.
@@ -81,12 +92,12 @@ router.post(
     // company): just add this branch as an extra role they can switch into. No
     // session is issued: they sign in with the password they already have.
     if (existing) {
-      const claimed = await prisma.branchStaff.updateMany({
+      const claimed = await prisma.vendorStaff.updateMany({
         where: { id: invite.id, status: 'INVITED' },
         data: { status: 'ACTIVE', userId: existing.id, tokenHash: null }
       });
       if (claimed.count === 0) return res.status(404).json({ error: INVALID, code: 'INVITE_INVALID' });
-      return res.json({ status: 'LINKED', branchName: invite.branch.name });
+      return res.json({ status: 'LINKED', branchName: scopeOf(invite), businessName: invite.vendor.businessName, roleName: invite.role.name });
     }
 
     const result = acceptSchema.safeParse(req.body);
@@ -99,16 +110,16 @@ router.post(
     try {
       user = await prisma.$transaction(async (tx) => {
         // Compare-and-set on the invite first, so the link cannot be used twice.
-        const claimed = await tx.branchStaff.updateMany({
+        const claimed = await tx.vendorStaff.updateMany({
           where: { id: invite.id, status: 'INVITED', tokenHash: inviteTokenHash(req.params.token) },
           data: { status: 'ACTIVE', tokenHash: null }
         });
         if (claimed.count === 0) throw new Error('INVITE_GONE');
 
         const created = await tx.user.create({
-          data: { email: invite.email, name, password: hashed, role: 'BRANCH_MANAGER', emailVerified: true }
+          data: { email: invite.email, name, password: hashed, role: 'BRANCH_MANAGER', emailVerified: true, signupChannel: 'invite' }
         });
-        await tx.branchStaff.update({ where: { id: invite.id }, data: { userId: created.id } });
+        await tx.vendorStaff.update({ where: { id: invite.id }, data: { userId: created.id } });
         await tx.legalAcceptance.createMany({
           data: (['TERMS', 'PRIVACY'] as const).map((document) => ({
             userId: created.id,

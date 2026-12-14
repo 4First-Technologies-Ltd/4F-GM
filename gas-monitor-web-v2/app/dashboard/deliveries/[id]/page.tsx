@@ -176,7 +176,15 @@ function DeliveryDetail({ id }: { id: string }) {
 
           <OrderChat orderId={order.id} side="RIDER" />
 
-          <AdvanceOrderButton order={order} onDone={load} size="lg" className="w-full" />
+          {order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED' ? (
+            <p className="rounded-lg bg-amber-100/60 px-4 py-3 text-sm text-amber-800" role="status">
+              The customer is paying the rest of the agreed fare
+              {order.agreedFare != null && <> ({formatNaira(order.agreedFare)})</>}. Wait before collecting: if they don&apos;t pay
+              in time, the job goes back to the pool.
+            </p>
+          ) : (
+            <AdvanceOrderButton order={order} onDone={load} size="lg" className="w-full" />
+          )}
         </>
       )}
     </div>

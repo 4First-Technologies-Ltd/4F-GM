@@ -50,8 +50,10 @@ export function CompanyFleet() {
     }
     setInviting(true);
     try {
-      await companyApi.inviteRider(email.trim());
-      setInviteSent(email.trim());
+      const sent = email.trim();
+      const { emailSent } = await companyApi.inviteRider(sent);
+      if (emailSent) setInviteSent(sent);
+      else setInviteError(`Invite saved, but the email to ${sent} could not be sent. Ask them to sign up as a Rider with that email.`);
       setEmail('');
       await load();
     } catch (err) {
@@ -115,7 +117,7 @@ export function CompanyFleet() {
         )}
         {inviteSent && (
           <p className="text-sm text-primary" role="status">
-            Invite saved for {inviteSent}. Let them know to sign up as a Rider with that email.
+            Invite emailed to {inviteSent}. They join your fleet once they sign up (or sign in) as a Rider with that email.
           </p>
         )}
         <Button type="submit" disabled={inviting}>

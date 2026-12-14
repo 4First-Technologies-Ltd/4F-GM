@@ -68,6 +68,7 @@ export default function ProfileScreen() {
   const [adding, setAdding] = useState(false);
   const [newLabel, setNewLabel] = useState<(typeof ADDRESS_LABELS)[number]>('Home');
   const [newAddress, setNewAddress] = useState('');
+  const [newAt, setNewAt] = useState<{ lat: number; lng: number } | null>(null);
   const [addressBusy, setAddressBusy] = useState<string | null>(null);
 
   useFocusEffect(
@@ -182,8 +183,9 @@ export default function ProfileScreen() {
     }
     setAddressBusy('new');
     try {
-      await add(newLabel, newAddress.trim());
+      await add(newLabel, newAddress.trim(), newAt);
       setNewAddress('');
+      setNewAt(null);
       setNewLabel('Home');
       setAdding(false);
     } catch (err: any) {
@@ -403,12 +405,12 @@ export default function ProfileScreen() {
                 <TextInput
                   style={[s.input, { minHeight: 72, textAlignVertical: 'top', marginTop: 10 }]}
                   value={newAddress}
-                  onChangeText={setNewAddress}
+                  onChangeText={(t) => { setNewAddress(t); if (!t.trim()) setNewAt(null); }}
                   multiline
                   placeholder="House number, street, area, city"
                   placeholderTextColor={C.muted + '99'}
                 />
-                <UseMyLocationButton onAddress={setNewAddress} />
+                <UseMyLocationButton onAddress={(a, at) => { setNewAddress(a); setNewAt(at); }} />
                 <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
                   <TouchableOpacity
                     style={[s.secondaryBtn, { flex: 1 }]}

@@ -8,6 +8,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { authApi, companyApi, riderApi, vendorApi } from '@/lib/api';
 import { homeRouteFor } from '@/lib/homeRoute';
 import { isValidRcNumber, RC_NUMBER_HINT } from '@/lib/rcNumber';
+import { LocationPicker } from '@/components/location-picker';
 
 const C = {
   bg: '#EDF7ED', surface: '#F8FCF8', accent: '#2D7450', accentLight: '#E8F5E8',
@@ -35,6 +36,8 @@ export default function BecomeRoleScreen() {
   const [phone, setPhone] = useState('');
   const [state, setState] = useState('');
   const [city, setCity] = useState('');
+  // The shop's point on the map (vendors only).
+  const [point, setPoint] = useState<{ lat: number; lng: number } | null>(null);
   const [rcNumber, setRcNumber] = useState('');
   const [vehicleType, setVehicleType] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
@@ -62,6 +65,7 @@ export default function BecomeRoleScreen() {
       if (role === 'VENDOR') {
         await vendorApi.createProfile({
           businessName: name.trim(), businessAddress: address.trim(), phone: phone.trim(), rcNumber: rcNumber.trim(),
+          ...(point ? { lat: point.lat, lng: point.lng } : {}),
         });
       } else if (role === 'RIDER') {
         await riderApi.createProfile({
@@ -109,6 +113,7 @@ export default function BecomeRoleScreen() {
             <>
               {field('Business name', name, setName, 'Your business name', { autoCapitalize: 'words' })}
               {field('Business address', address, setAddress, 'Street address')}
+              <LocationPicker label="Your shop on the map" value={point} onChange={setPoint} address={address} city={city} state={state} />
               {field('Phone number', phone, setPhone, '08012345678', { keyboardType: 'phone-pad' })}
               {field('RC number', rcNumber, setRcNumber, 'RC1234567', { autoCapitalize: 'characters' })}
               <Text style={s.hint}>{RC_NUMBER_HINT}</Text>

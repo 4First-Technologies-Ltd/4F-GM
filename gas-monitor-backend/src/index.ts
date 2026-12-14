@@ -14,10 +14,13 @@ import { startTicketSlaAlerts } from './lib/ticketSla';
 import { startOpsBriefingScheduler } from './lib/opsBriefing';
 import { startOrderReconciler } from './lib/orderPayment';
 import { startDispatchWatcher } from './lib/dispatchWatcher';
+import { startNegotiationWatcher } from './lib/deliveryNegotiation';
 import { startSubscriptionBilling } from './lib/subscriptions';
 import { startListingAlerts } from './lib/listingAlerts';
 import { startServicePayments } from './lib/services';
 import { startAutomations } from './lib/automations';
+import { startDataCollector } from './lib/dataCollector';
+import { startForecasts } from './lib/forecasts';
 
 process.on('uncaughtException', (err) => {
   console.error('uncaught exception', err);
@@ -42,6 +45,7 @@ app.listen(PORT, () => {
   startOpsBriefingScheduler();
   startOrderReconciler();
   startDispatchWatcher();
+  startNegotiationWatcher();
   startRetentionScheduler();
   startVendorEscalation();
   startOrderAlerts();
@@ -50,5 +54,7 @@ app.listen(PORT, () => {
   startListingAlerts();
   startServicePayments();
   startAutomations();
+  startDataCollector();
+  startForecasts();
   resumeCampaigns().catch((err) => console.error('[marketing] resume failed', err));
 });

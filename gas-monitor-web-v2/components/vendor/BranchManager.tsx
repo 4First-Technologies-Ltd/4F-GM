@@ -1,150 +1,65 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { AlertCircle, MapPin } from 'lucide-react';
-import { vendorApi, type Branch, type BranchInput, type OpeningHours, type StaffMember } from '@/lib/api';
+import { FormEvent, Fragment, useCallback, useEffect, useState } from 'react';
+import { DangerConfirm } from '@/components/common/DangerConfirm';
+import { AlertCircle } from 'lucide-react';
+import Link from 'next/link';
+import { vendorApi, type Branch, type BranchInput, type OpeningHours, type TeamMember, type BranchCloseCheck } from '@/lib/api';
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 import { OpeningHoursEditor, WEEK } from './OpeningHoursEditor';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
 import { StateCityFields } from './StateCityFields';
+import { LocationPicker } from '@/components/maps/LocationPicker';
 
 const EMPTY: BranchInput = { name: '', address: '', phone: '', state: '', city: '' };
 
-/** Managers for one branch: invite by email, remove access. Loaded when expanded. */
+/**
+ * Who works on one branch (vendor staff roles), shown when its row's Staff button is opened.
+ * Inviting people, choosing their role and changing their branches happen on Team.
+ */
 function BranchManagers({ branchId }: { branchId: string }) {
-  const [open, setOpen] = useState(false);
-  const [staff, setStaff] = useState<StaffMember[] | null>(null);
-  const [email, setEmail] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [staff, setStaff] = useState<TeamMember[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [confirmId, setConfirmId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setStaff(await vendorApi.getBranchStaff(branchId));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load managers.');
-      setStaff((s) => s ?? []);
-    }
+  useEffect(() => {
+    vendorApi
+      .getBranchStaff(branchId)
+      .then((rows) => setStaff(rows as unknown as TeamMember[]))
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Could not load the staff of this branch.');
+        setStaff([]);
+      });
   }, [branchId]);
 
-  function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && staff === null) load();
-  }
-
-  async function invite(e: FormEvent) {
-    e.preventDefault();
-    if (!/\S+@\S+\.\S+/.test(email)) {
-      setError('Enter a valid email address.');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const { emailSent } = await vendorApi.inviteStaff(branchId, email.trim());
-      setNotice(
-        emailSent
-          ? `Invitation sent to ${email.trim()}. The link works once and expires in 14 days.`
-          : 'The invite was saved, but the email could not be sent. Send it again in a moment.'
-      );
-      setEmail('');
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send the invite.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function revoke(id: string) {
-    setBusy(true);
-    try {
-      await vendorApi.revokeStaff(branchId, id);
-      setConfirmId(null);
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove the manager.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <div className="mt-3 border-t border-border pt-3">
-      <button type="button" onClick={toggle} className="text-sm font-medium text-primary hover:text-primary/80">
-        {open ? 'Hide managers' : 'Managers'}
-      </button>
-      {open && (
-        <div className="mt-3 space-y-3">
-          <p className="text-xs text-muted-foreground">
-            Managers can run this branch&apos;s orders and stock. They cannot see earnings, documents or other branches.
-            We email them a link to set up their account.
-          </p>
-          {staff === null && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
-          {staff?.map((m) => (
-            <div key={m.id} className="flex items-center justify-between gap-3 rounded-lg bg-muted/30 px-3 py-2">
-              <div className="min-w-0 text-sm">
-                <p className="truncate font-medium text-foreground">{m.user?.name ?? m.email}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {m.status === 'ACTIVE' ? m.email : `Invited ${m.email}, waiting for them to accept`}
-                </p>
-              </div>
-              {confirmId === m.id ? (
-                <span className="flex items-center gap-2">
-                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => revoke(m.id)}>
-                    Confirm remove
-                  </Button>
-                  <button
-                    type="button"
-                    className="text-xs text-muted-foreground underline underline-offset-2"
-                    onClick={() => setConfirmId(null)}
-                  >
-                    Cancel
-                  </button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className="text-xs font-medium text-destructive hover:text-destructive/80"
-                  onClick={() => setConfirmId(m.id)}
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          ))}
-          <form onSubmit={invite} noValidate className="space-y-2">
-            <Input
-              label="Manager's email"
-              id={`manager-email-${branchId}`}
-              type="email"
-              value={email}
-              onChange={setEmail}
-              error={false}
-              placeholder="manager@example.com"
-              classNames={{ root: 'w-full' }}
-            />
-            {error && (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            )}
-            {notice && (
-              <p className="text-sm text-primary" role="status">
-                {notice}
-              </p>
-            )}
-            <Button type="submit" size="sm" disabled={busy}>
-              {busy ? 'Sending…' : 'Send invite'}
-            </Button>
-          </form>
-        </div>
+    <div className="space-y-2">
+      {staff === null && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {error && (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
       )}
+      {staff?.length === 0 && !error && <p className="text-sm text-muted-foreground">Nobody works on this branch yet.</p>}
+      {!!staff?.length && (
+        <ul className="flex flex-wrap gap-2">
+          {staff.map((m) => (
+            <li key={m.id} className="rounded-lg bg-muted/40 px-3 py-1.5 text-sm">
+              <span className="font-medium text-foreground">{m.name ?? m.email}</span>
+              <span className="text-xs text-muted-foreground">
+                {' '}
+                · {m.role?.name ?? 'Staff'}
+                {m.allBranches ? ' · all branches' : ''}
+                {m.status === 'ACTIVE' ? '' : m.status === 'EXPIRED' ? ' · invite expired' : ' · invited'}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Link href="/dashboard/team" className="inline-block text-sm font-medium text-primary hover:underline">
+        Invite people or change who works here on Team →
+      </Link>
     </div>
   );
 }
@@ -154,7 +69,7 @@ function BranchManagers({ branchId }: { branchId: string }) {
  * of each. The cap comes from the vendor's plan; a branch an admin suspended
  * cannot be reopened or promoted by the vendor.
  */
-function hoursSummary(h?: OpeningHours | null): string {
+export function hoursSummary(h?: OpeningHours | null): string {
   if (!h) return 'Open all day, every day';
   const open = WEEK.filter(({ key }) => h[key] !== null);
   if (open.length === 0) return 'Closed every day';
@@ -180,7 +95,12 @@ export function BranchManager() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  // The branch being closed, and what closing it would affect (read from the server first).
+  const [closing, setClosing] = useState<Branch | null>(null);
+  const [closeCheck, setCloseCheck] = useState<BranchCloseCheck | null>(null);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  // The branch whose staff list is open under its row.
+  const [staffOpenId, setStaffOpenId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -215,6 +135,8 @@ export function BranchManager() {
       phone: b.phone,
       state: b.state ?? '',
       city: b.city ?? '',
+      lga: b.lga ?? '',
+      ...(b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : {}),
       openingHours: b.openingHours ?? null
     });
     setFormError(null);
@@ -234,6 +156,9 @@ export function BranchManager() {
       phone: form.phone.trim(),
       ...(form.state ? { state: form.state } : {}),
       ...(form.city?.trim() ? { city: form.city.trim() } : {}),
+      // Sent on edits even when empty, so it can be cleared.
+      ...(form.lga?.trim() || editing !== 'new' ? { lga: form.lga?.trim() ?? '' } : {}),
+      ...(form.lat != null && form.lng != null ? { lat: form.lat, lng: form.lng } : {}),
       // A new branch with no hours just leaves them out; an edit sends null to clear them.
       ...(form.openingHours ? { openingHours: form.openingHours } : editing === 'new' ? {} : { openingHours: null })
     };
@@ -263,12 +188,36 @@ export function BranchManager() {
     }
   }
 
+  function openClose(b: Branch) {
+    setClosing(b);
+    setCloseCheck(null);
+    setCloseError(null);
+    vendorApi
+      .branchCloseCheck(b.id)
+      .then(setCloseCheck)
+      .catch((err) => setCloseError(err instanceof Error ? err.message : 'Could not check this branch. Try again.'));
+  }
+
+  async function confirmClose() {
+    if (!closing) return;
+    setBusyId(closing.id);
+    setCloseError(null);
+    try {
+      await vendorApi.branchAction(closing.id, 'deactivate');
+      setClosing(null);
+      await load();
+    } catch (err) {
+      setCloseError(err instanceof Error ? err.message : 'Could not close the branch.');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function run(id: string, action: 'make-main' | 'deactivate' | 'reactivate') {
     setBusyId(id);
     setError(null);
     try {
       await vendorApi.branchAction(id, action);
-      setConfirmCloseId(null);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update the branch.');
@@ -278,7 +227,7 @@ export function BranchManager() {
   }
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-6xl space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold text-foreground mb-1">Branches</h2>
@@ -340,6 +289,26 @@ export function BranchManager() {
             disabled={saving}
           />
           <Input
+            label="Local government area (optional)"
+            id="b-lga"
+            type="text"
+            value={form.lga ?? ''}
+            onChange={(v) => setForm((f) => ({ ...f, lga: v }))}
+            error={false}
+            placeholder="e.g. Eti-Osa"
+            classNames={{ root: 'w-full' }}
+          />
+          <LocationPicker
+            key={editing ?? 'closed'}
+            label="Branch on the map"
+            value={form.lat != null && form.lng != null ? { lat: form.lat, lng: form.lng } : null}
+            onChange={(p) => setForm((f) => ({ ...f, lat: p.lat, lng: p.lng }))}
+            address={form.address}
+            city={form.city}
+            state={form.state}
+            disabled={saving}
+          />
+          <Input
             label="Branch phone"
             id="b-phone"
             type="tel"
@@ -372,117 +341,166 @@ export function BranchManager() {
 
       {loading && <p className="text-sm text-muted-foreground">Loading branches…</p>}
 
-      {branches.map((b) => {
-        const suspended = !!b.suspendedAt;
-        return (
-          <div
-            key={b.id}
-            className={`rounded-2xl border border-border bg-card p-5 ${!b.isActive || suspended ? 'opacity-70' : ''}`}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <MapPin className="h-4 w-4 text-primary" aria-hidden="true" />
-              <h3 className="text-base font-semibold text-foreground">{b.name}</h3>
-              {b.isMain && (
-                <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">Main</span>
-              )}
-              {suspended ? (
-                <span className="rounded-md bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                  Suspended
-                </span>
-              ) : (
-                !b.isActive && (
-                  <span className="rounded-md bg-amber-100/50 px-2 py-0.5 text-xs font-medium text-amber-700">
-                    Closed
-                  </span>
-                )
-              )}
-            </div>
-            <p className="mt-1 text-sm text-muted-foreground">{b.address}</p>
-            {(b.city || b.state) && (
-              <p className="text-sm text-muted-foreground">{[b.city, b.state].filter(Boolean).join(', ')}</p>
-            )}
-            <p className="text-sm text-muted-foreground">{b.phone}</p>
-            <p className="text-sm text-muted-foreground">{hoursSummary(b.openingHours)}</p>
-            {b.isActive && !suspended && (
-              <label className="mt-2 flex w-fit items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={b.acceptingOrders !== false}
-                  disabled={busyId === b.id}
-                  onChange={(e) => setAccepting(b, e.target.checked)}
-                />
-                <span className={b.acceptingOrders === false ? 'font-medium text-amber-700' : 'text-foreground'}>
-                  {b.acceptingOrders === false ? 'Orders paused: customers cannot order from this branch' : 'Taking orders'}
-                </span>
-              </label>
-            )}
-            {suspended && (
-              <p className="mt-2 text-sm text-destructive">
-                Suspended by 4FG{b.suspendedReason ? `: ${b.suspendedReason}` : ''}. Contact support to have it
-                restored.
-              </p>
-            )}
-
-            <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-              <button type="button" className="font-medium text-primary hover:text-primary/80" onClick={() => openEdit(b)}>
-                Edit
-              </button>
-              {b.isActive && !suspended && !b.isMain && (
-                <button
-                  type="button"
-                  disabled={busyId === b.id}
-                  className="font-medium text-primary hover:text-primary/80"
-                  onClick={() => run(b.id, 'make-main')}
-                >
-                  Make main
-                </button>
-              )}
-              {b.isActive && !b.isMain &&
-                (confirmCloseId === b.id ? (
-                  <span className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">Its listings stop showing to customers.</span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busyId === b.id}
-                      onClick={() => run(b.id, 'deactivate')}
-                    >
-                      Confirm close
-                    </Button>
-                    <button
-                      type="button"
-                      className="text-xs text-muted-foreground underline underline-offset-2"
-                      onClick={() => setConfirmCloseId(null)}
-                    >
-                      Cancel
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="font-medium text-destructive hover:text-destructive/80"
-                    onClick={() => setConfirmCloseId(b.id)}
-                  >
-                    Close
-                  </button>
+      {!loading && branches.length > 0 && (
+        <div className="overflow-x-auto rounded-2xl border border-border bg-card">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border bg-muted/30">
+                {['Branch', 'Phone', 'Opening hours', 'Map pin', 'Orders', ''].map((h, i) => (
+                  <th key={i} scope="col" className="whitespace-nowrap px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {h || <span className="sr-only">Actions</span>}
+                  </th>
                 ))}
-              {!b.isActive && !suspended && (
-                <button
-                  type="button"
-                  disabled={busyId === b.id}
-                  className="font-medium text-primary hover:text-primary/80"
-                  onClick={() => run(b.id, 'reactivate')}
-                >
-                  Reopen
-                </button>
-              )}
-            </div>
-
-            {b.isActive && <BranchManagers branchId={b.id} />}
-          </div>
-        );
-      })}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {branches.map((b) => {
+                const suspended = !!b.suspendedAt;
+                const live = b.isActive && !suspended;
+                const showStaff = staffOpenId === b.id;
+                return (
+                  <Fragment key={b.id}>
+                    <tr className={`align-top ${live ? '' : 'bg-muted/20 text-muted-foreground'}`}>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-foreground">{b.name}</span>
+                          {b.isMain && <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary">Main</span>}
+                          {suspended ? (
+                            <span className="rounded-md bg-destructive/10 px-1.5 py-0.5 text-xs font-medium text-destructive">Suspended</span>
+                          ) : (
+                            !b.isActive && <span className="rounded-md bg-amber-100/50 px-1.5 py-0.5 text-xs font-medium text-amber-700">Closed</span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 max-w-[16rem] text-xs text-muted-foreground">
+                          {[b.address, b.city, b.lga, b.state].filter(Boolean).join(', ')}
+                        </p>
+                        {suspended && (
+                          <p className="mt-1 max-w-[16rem] text-xs text-destructive">
+                            Suspended by 4FG{b.suspendedReason ? `: ${b.suspendedReason}` : ''}. Contact support to have it restored.
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">{b.phone}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{hoursSummary(b.openingHours)}</td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {b.lat != null && b.lng != null ? (
+                          <span className="text-green-700">Set</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="font-medium text-amber-700 underline"
+                            title="Without a pin, delivery fares and distances from this branch are guesses."
+                            onClick={() => openEdit(b)}
+                          >
+                            Not set: add
+                          </button>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        {live ? (
+                          <label className="flex w-fit items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={b.acceptingOrders !== false}
+                              disabled={busyId === b.id}
+                              onChange={(e) => setAccepting(b, e.target.checked)}
+                              aria-label={`Taking orders at ${b.name}`}
+                            />
+                            <span className={b.acceptingOrders === false ? 'font-medium text-amber-700' : 'text-foreground'}>
+                              {b.acceptingOrders === false ? 'Paused' : 'Taking orders'}
+                            </span>
+                          </label>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                          <button type="button" className="font-medium text-primary hover:text-primary/80" onClick={() => openEdit(b)}>
+                            Edit
+                          </button>
+                          {live && !b.isMain && (
+                            <button type="button" disabled={busyId === b.id} className="font-medium text-primary hover:text-primary/80" onClick={() => run(b.id, 'make-main')}>
+                              Make main
+                            </button>
+                          )}
+                          {b.isActive && (
+                            <button
+                              type="button"
+                              aria-expanded={showStaff}
+                              className="font-medium text-primary hover:text-primary/80"
+                              onClick={() => setStaffOpenId(showStaff ? null : b.id)}
+                            >
+                              {showStaff ? 'Hide staff' : 'Staff'}
+                            </button>
+                          )}
+                          {b.isActive && !b.isMain && (
+                            <button type="button" className="font-medium text-destructive hover:text-destructive/80" onClick={() => openClose(b)}>
+                              Close
+                            </button>
+                          )}
+                          {!b.isActive && !suspended && (
+                            <button type="button" disabled={busyId === b.id} className="font-medium text-primary hover:text-primary/80" onClick={() => run(b.id, 'reactivate')}>
+                              Reopen
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {showStaff && (
+                      <tr className="bg-muted/10">
+                        <td colSpan={6} className="px-4 py-3">
+                          <BranchManagers branchId={b.id} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <DangerConfirm
+        open={!!closing}
+        onClose={() => setClosing(null)}
+        title={`Close ${closing?.name ?? 'this branch'}?`}
+        intro="Closing takes this branch off 4FG until you reopen it. Nothing is deleted."
+        loading={!closeCheck && !closeError}
+        blocker={closeCheck?.reason?.message ?? null}
+        happens={
+          closeCheck
+            ? [
+                closeCheck.listings > 0
+                  ? `${plural(closeCheck.listings, 'product')} sold here (${closeCheck.inStockListings} in stock) stop showing to customers and can't be ordered.`
+                  : 'No products are listed here.',
+                'Customers can no longer find or order from this branch.',
+                ...(closeCheck.servicesOnlyHere > 0
+                  ? [`${plural(closeCheck.servicesOnlyHere, 'service')} offered only from here can't be booked.`]
+                  : []),
+                ...(closeCheck.servicesAlsoElsewhere > 0
+                  ? [`${plural(closeCheck.servicesAlsoElsewhere, 'service')} also offered elsewhere will be served by your other branches.`]
+                  : []),
+                ...(closeCheck.staffOnlyHere > 0
+                  ? [
+                      `${plural(closeCheck.staffOnlyHere, 'staff member')} who ${closeCheck.staffOnlyHere === 1 ? 'works' : 'work'} only here will have nothing to work on until you reopen it or give them another branch on Team.`
+                    ]
+                  : [])
+              ]
+            : []
+        }
+        stays={[
+          'Past orders, earnings and reviews from this branch.',
+          'Its products, prices, hours and staff list, ready for when you reopen.',
+          "You can reopen it any time from this page (it counts toward your plan's branch limit again)."
+        ]}
+        confirmWord={closing?.name ?? ''}
+        acknowledge="I understand customers will not be able to order from this branch while it is closed."
+        confirmLabel="Close branch"
+        busy={!!closing && busyId === closing.id}
+        error={closeError}
+        onConfirm={confirmClose}
+      />
     </div>
   );
 }

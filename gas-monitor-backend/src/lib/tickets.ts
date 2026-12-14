@@ -24,6 +24,9 @@ export async function createTicket(input: {
   orderId?: string | null;
   /** SYSTEM for tickets the platform opens itself (e.g. a refund owed after a vendor rejects a paid order). */
   author?: 'REQUESTER' | 'SYSTEM';
+  /** Business support inbox: the business it is from, and "Owner" or the staff role of whoever opened it. */
+  vendorId?: string | null;
+  openedByRole?: string | null;
 }) {
   const email = input.requesterEmail.trim().toLowerCase();
   const priority = input.priority ?? 'NORMAL';
@@ -39,6 +42,8 @@ export async function createTicket(input: {
       requesterEmail: email,
       requesterId: user?.id ?? null,
       orderId: input.orderId ?? null,
+      vendorId: input.vendorId ?? null,
+      openedByRole: input.openedByRole ?? null,
       slaDueAt: slaDueFor(priority),
       messages: {
         create: {

@@ -1,3 +1,4 @@
+import { track } from '@/lib/analytics';
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Image, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -42,6 +43,7 @@ export default function ServiceScreen() {
 
   useEffect(() => {
     servicesApi.get(id).then(setService).catch(() => setService(null));
+    track('service_provider_viewed', { serviceId: id });
     getAccessToken().then((t) => setSignedIn(!!t));
     ordersApi.paymentProviders().then((r) => { setProviders(r.providers); setProvider(r.default); }).catch(() => {});
   }, [id]);

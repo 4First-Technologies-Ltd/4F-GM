@@ -3,12 +3,20 @@ import React from 'react';
 
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
+import { useVendorAccess } from '@/lib/vendorAccess';
 
 const ACTIVE = '#2D7450';
 const INACTIVE = '#9EBA9E';
 
-/** Branch manager app: run orders and stock for the branches you were invited to. */
+/**
+ * The staff app (vendor staff roles; role BRANCH_MANAGER = "staff of a business"). Tabs
+ * follow the person's role (lib/vendorAccess.ts): Home (orders when allowed), Products,
+ * Support, Account. The server checks every request on its own.
+ */
 export default function ManagerLayout() {
+  const { canAny, can } = useVendorAccess();
+  const showProducts = canAny(['stock.update', 'prices.edit', 'products.edit']);
+  const showSupport = can('support.tickets');
   return (
     <Tabs
       screenOptions={{
@@ -29,15 +37,24 @@ export default function ManagerLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Orders',
+          title: 'Home',
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="tray.fill" color={color} />,
         }}
       />
       <Tabs.Screen
         name="stock"
         options={{
-          title: 'Stock',
+          title: 'Products',
+          href: showProducts ? undefined : null,
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="list.bullet" color={color} />,
+        }}
+      />
+      <Tabs.Screen
+        name="support"
+        options={{
+          title: 'Support',
+          href: showSupport ? undefined : null,
+          tabBarIcon: ({ color }) => <IconSymbol size={24} name="envelope.fill" color={color} />,
         }}
       />
       <Tabs.Screen

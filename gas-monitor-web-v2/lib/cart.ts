@@ -1,5 +1,6 @@
 'use client';
 
+import { track } from './analytics';
 import { useSyncExternalStore } from 'react';
 import type { Listing } from './catalog';
 
@@ -124,12 +125,15 @@ export function addToCart(listing: Listing, size: string, quantity: number, unit
     });
   }
   write({ supplierKey: key, supplierName: listing.vendor, lines, updatedAt: '' });
+  track(listing.kind === 'ACCESSORY' ? 'accessory_added_to_cart' : 'gas_added_to_cart', { listingId: listing.id, size, quantity });
   return { ok: true };
 }
 
 export function setLineQuantity(listingId: string, size: string, quantity: number) {
   const cart = read();
   if (!cart) return;
+  const line = cart.lines.find((l) => l.listingId === listingId && l.size === size);
+  if (line && quantity <= 0) track(line.kind === 'ACCESSORY' ? 'accessory_removed_from_cart' : 'gas_removed_from_cart', { listingId, size, quantity: line.quantity });
   const lines = cart.lines
     .map((l) => (l.listingId === listingId && l.size === size ? { ...l, quantity: Math.max(0, Math.min(l.maxQty ?? MAX_LINE_QTY, quantity)) } : l))
     .filter((l) => l.quantity > 0);

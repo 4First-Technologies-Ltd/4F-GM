@@ -51,6 +51,7 @@ export default function NotificationsPage() {
     else if (n.kind === 'LISTING' && n.refId) router.push(`/marketplace/${encodeURIComponent(n.refId)}`);
     else if (n.kind === 'BILLING') router.push('/dashboard/billing');
     // Service bookings: the customer's booking, or the provider's queue.
+    else if (n.kind === 'SUPPORT') router.push(n.refId ? `/dashboard/support/${encodeURIComponent(n.refId)}` : '/dashboard/support');
     else if (n.kind === 'SERVICE') router.push(user?.role === 'VENDOR' ? '/dashboard/services' : n.refId ? `/services/requests/${encodeURIComponent(n.refId)}` : '/dashboard/services');
   }
 
@@ -103,7 +104,7 @@ export default function NotificationsPage() {
                 <p className="mt-2 whitespace-pre-wrap text-sm text-foreground">{n.body}</p>
                 {n.kind && (
                   <p className="mt-2 text-sm font-medium text-primary">
-                    {n.kind === 'REFILL' ? 'Order a refill ›' : n.kind === 'ORDER' ? 'View order ›' : n.kind === 'LISTING' ? 'View item ›' : n.kind === 'BILLING' ? 'Open billing ›' : n.kind === 'SERVICE' ? 'View booking ›' : 'View monitor ›'}
+                    {n.kind === 'REFILL' ? 'Order a refill ›' : n.kind === 'ORDER' ? 'View order ›' : n.kind === 'LISTING' ? 'View item ›' : n.kind === 'BILLING' ? 'Open billing ›' : n.kind === 'SERVICE' ? 'View booking ›' : n.kind === 'SUPPORT' ? 'Read the reply ›' : 'View monitor ›'}
                   </p>
                 )}
               </button>

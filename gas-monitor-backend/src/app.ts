@@ -10,6 +10,8 @@ import vendorBillingRoutes from './routes/vendorBilling';
 import listingAlertsRoutes from './routes/listingAlerts';
 import servicesRoutes from './routes/services';
 import vendorServicesRoutes from './routes/vendorServices';
+import vendorTeamRoutes, { accessRouter as vendorAccessRoutes } from './routes/vendorTeam';
+import vendorSupportRoutes from './routes/vendorSupport';
 import bankAccountRoutes from './routes/bankAccount';
 import staffRoutes from './routes/staff';
 import staffInviteRoutes from './routes/staffInvite';
@@ -25,6 +27,9 @@ import devicesRoutes from './routes/devices';
 import internalMqttRoutes from './routes/internalMqtt';
 import marketplaceRoutes from './routes/marketplace';
 import savedRoutes from './routes/saved';
+import deliveryRoutes from './routes/delivery';
+import geocodeRoutes from './routes/geocode';
+import deliveryNegotiationRoutes from './routes/deliveryNegotiation';
 import { paystackWebhookHandler } from './routes/ordersWebhook';
 import { payfonteWebhookHandler } from './routes/payfonteWebhook';
 import { sentryWebhookHandler } from './routes/internalSentryWebhook';
@@ -64,12 +69,20 @@ import adminStatsRoutes from './routes/admin/stats';
 import adminUsersRoutes from './routes/admin/users';
 import adminVendorsRoutes from './routes/admin/vendors';
 import adminBroadcastsRoutes from './routes/admin/broadcasts';
+import adminDeliveryPricingRoutes from './routes/admin/deliveryPricing';
 import adminGrowthRoutes from './routes/admin/growth';
 import adminLeadsRoutes from './routes/admin/leads';
 import outreachRoutes from './routes/outreach';
 import notificationsRoutes from './routes/notifications';
 import testersRoutes from './routes/testers';
 import adminBugsRoutes from './routes/admin/bugs';
+import adminDataIntelRoutes from './routes/admin/dataIntel';
+import adminSafetyRoutes from './routes/admin/safety';
+import adminCylindersRoutes from './routes/admin/cylinders';
+import adminDeviceRecordsRoutes from './routes/admin/deviceRecords';
+import adminMarketRoutes from './routes/admin/market';
+import adminForecastsRoutes from './routes/admin/forecasts';
+import safetyRoutes from './routes/safety';
 import adminBranchStaffRoutes from './routes/admin/branchStaff';
 import adminSmoisRoutes from './routes/admin/smois';
 import adminSmoisInsightsRoutes from './routes/admin/smoisInsights';
@@ -126,8 +139,12 @@ export function createApp() {
   app.use('/api/orders/guest', guestOrderLimiter);
   app.use('/api/auth', authRoutes);
   app.use('/api/vendor/branches', vendorBranchesRoutes);
+  app.use('/api/vendor/team', vendorTeamRoutes);
+  app.use('/api/vendor/access', vendorAccessRoutes);
+  app.use('/api/vendor/support', vendorSupportRoutes);
   app.use('/api/vendor/billing', vendorBillingRoutes);
   app.use('/api/alerts', listingAlertsRoutes);
+  app.use('/api/safety', safetyRoutes);
   app.use('/api/services', servicesRoutes);
   app.use('/api/vendor/services', vendorServicesRoutes);
   app.use('/api/vendor', vendorRoutes);
@@ -138,6 +155,8 @@ export function createApp() {
   app.use('/api/rider', riderRoutes);
   app.use('/api/bank', bankAccountRoutes);
   app.use('/api/orders', ordersRoutes);
+  // Open bidding, customer side: /api/orders/:id/negotiation, /fare, /offers/*, /topups.
+  app.use('/api/orders', deliveryNegotiationRoutes);
   app.use('/api/cylinders', cylindersRoutes);
   app.use('/api/addresses', addressesRoutes);
   app.use('/api/analytics', analyticsRoutes);
@@ -159,6 +178,8 @@ export function createApp() {
   app.use('/api/marketplace', marketplaceRoutes);
   // A signed-in user's saved marketplace listings.
   app.use('/api/saved', savedRoutes);
+  app.use('/api/delivery', deliveryRoutes);
+  app.use('/api/geocode', geocodeRoutes);
 
   // Admin API — namespaced under /api/admin to avoid colliding with the
   // consumer routes above (e.g. GET /api/orders vs admin's "all orders" list).
@@ -192,10 +213,17 @@ export function createApp() {
   app.use('/api/admin/users', adminUsersRoutes);
   app.use('/api/admin/vendors', adminVendorsRoutes);
   app.use('/api/admin/broadcasts', adminBroadcastsRoutes);
+  app.use('/api/admin/delivery-pricing', adminDeliveryPricingRoutes);
   app.use('/api/admin/growth', adminGrowthRoutes);
   app.use('/api/admin/leads', adminLeadsRoutes);
   app.use('/api/admin/branch-staff', adminBranchStaffRoutes);
   app.use('/api/admin/bugs', adminBugsRoutes);
+  app.use('/api/admin/data', adminDataIntelRoutes);
+  app.use('/api/admin/safety', adminSafetyRoutes);
+  app.use('/api/admin/cylinders', adminCylindersRoutes);
+  app.use('/api/admin/device-records', adminDeviceRecordsRoutes);
+  app.use('/api/admin/market', adminMarketRoutes);
+  app.use('/api/admin/forecasts', adminForecastsRoutes);
   app.use('/api/admin/smois', adminSmoisRoutes);
   app.use('/api/admin/smois', adminSmoisInsightsRoutes);
   app.use('/api/admin/smois', adminSmoisCommunityRoutes);

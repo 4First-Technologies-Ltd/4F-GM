@@ -23,7 +23,8 @@ import {
 } from '../lib/storage';
 import { checkOwnImageKey } from '../lib/images';
 import { validatePassword } from '../lib/password';
-import { DeletionBlocked, eraseAccount } from '../lib/accountDeletion';
+import { DeletionBlocked, deletionPreview, eraseAccount } from '../lib/accountDeletion';
+import { HOUSEHOLD_SELECT, customerFieldsSchema, householdSchema, signupAttribution, signupFieldsSchema } from '../lib/customerProfile';
 import { claimFleetInvite, effectiveRiderStatus, RIDER_STATUS_SELECT } from '../lib/fleet';
 import { ALL_ROLES, canActAs, getRoleStatuses, roleFields } from '../lib/roles';
 import { hasProof, proofHint, reauthFields } from '../lib/reauth';
@@ -58,7 +59,7 @@ const registerSchema = z.object({
   marketingOptIn: z.boolean().optional(),
   /** A friend's referral code (lib/referrals.ts). Unknown codes are ignored. */
   referralCode: z.string().trim().max(20).optional()
-});
+}).merge(signupFieldsSchema);
 
 router.post(
   '/register',
@@ -69,8 +70,11 @@ router.post(
       return res.status(400).json({ error: result.error.issues[0].message });
     }
 
-    const { name, email, password, role } = result.data;
+    const { name, email, password, role, customerCategory, state } = result.data;
     const consent = signupConsent(result.data, 'register');
+    // Optional, as the person told us (data framework §4); where they came from is set once.
+    const about = { ...(customerCategory ? { customerCategory } : {}), ...(state ? { state } : {}) };
+    const origin = signupAttribution(req, result.data);
 
     const existing = await prisma.user.findFirst(byEmail(email));
     if (existing && existing.emailVerified) {
@@ -87,8 +91,8 @@ router.post(
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = existing
-      ? await prisma.user.update({ where: { id: existing.id }, data: { name, password: hashedPassword, passwordSet: true, role, ...consent } })
-      : await prisma.user.create({ data: { name, email, password: hashedPassword, passwordSet: true, role, ...consent } });
+      ? await prisma.user.update({ where: { id: existing.id }, data: { name, password: hashedPassword, passwordSet: true, role, ...consent, ...about } })
+      : await prisma.user.create({ data: { name, email, password: hashedPassword, passwordSet: true, role, ...consent, ...about, ...origin } });
 
     await prisma.legalAcceptance.createMany({
       data: (['TERMS', 'PRIVACY'] as const).map((document) => ({
@@ -484,7 +488,10 @@ const socialTerms = {
   // Only used when the sign-in creates a new account.
   confirmedAdult: z.boolean().optional(),
   marketingOptIn: z.boolean().optional(),
-  referralCode: z.string().trim().max(20).optional()
+  referralCode: z.string().trim().max(20).optional(),
+  // Where a new account came from (lib/customerProfile.ts).
+  signupSource: z.string().trim().max(80).optional(),
+  signupCampaign: z.string().trim().max(80).optional()
 };
 const googleSchema = z.object({ idToken: z.string().min(1).max(8192), ...socialTerms });
 const appleSchema = z.object({
@@ -518,7 +525,8 @@ async function socialSignIn(provider: SocialProvider, token: string, body: z.inf
       fullName: 'fullName' in body ? body.fullName : undefined,
       consent: { confirmedAdult: body.confirmedAdult, marketingOptIn: body.marketingOptIn },
       ipAddress: req.ip ?? null,
-      userAgent: req.get('user-agent') ?? null
+      userAgent: req.get('user-agent') ?? null,
+      origin: signupAttribution(req, body)
     });
   } catch (err) {
     if (err instanceof SocialSignInError) {
@@ -593,6 +601,11 @@ const SELECT = {
   ageConfirmedAt: true,
   freeDeliveryCredits: true,
   phoneVerifiedAt: true,
+  customerCategory: true,
+  state: true,
+  lga: true,
+  city: true,
+  area: true,
   passwordSet: true,
   googleId: true,
   appleId: true,
@@ -801,7 +814,7 @@ const updateSchema = z.object({
   marketingOptIn: z.boolean().optional(),
   /** Product-usage analytics consent. */
   analyticsOptIn: z.boolean().optional()
-});
+}).merge(customerFieldsSchema);
 
 router.patch(
   '/me',
@@ -840,6 +853,42 @@ router.patch(
     if (avatarChange !== undefined && before?.avatarUrl && before.avatarUrl !== avatarChange) await deleteImage(before.avatarUrl);
 
     return res.json({ user: await serialize(user) });
+  })
+);
+
+/** The optional household profile (data framework §4.2): what the customer chose to tell us. */
+router.get(
+  '/me/household',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const household = await prisma.householdProfile.findUnique({ where: { userId: req.user!.sub }, select: HOUSEHOLD_SELECT });
+    return res.json({ household });
+  })
+);
+
+router.put(
+  '/me/household',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const result = householdSchema.safeParse(req.body);
+    if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
+    const userId = req.user!.sub;
+    const household = await prisma.householdProfile.upsert({
+      where: { userId },
+      create: { userId, ...result.data },
+      update: result.data,
+      select: HOUSEHOLD_SELECT
+    });
+    return res.json({ household });
+  })
+);
+
+router.delete(
+  '/me/household',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    await prisma.householdProfile.deleteMany({ where: { userId: req.user!.sub } });
+    return res.json({ household: null });
   })
 );
 
@@ -913,6 +962,17 @@ const deleteAccountSchema = z.object(reauthFields);
  * it (open orders, unpaid earnings, deliveries in progress), lives in
  * `lib/accountDeletion.ts`.
  */
+/** Read before deleting: what would go, and whether something stops it now. Changes nothing. */
+router.get(
+  '/me/deletion-check',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const user = await prisma.user.findUnique({ where: { id: req.user!.sub } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    return res.json(await deletionPreview(user));
+  })
+);
+
 router.delete(
   '/me',
   requireAuth,

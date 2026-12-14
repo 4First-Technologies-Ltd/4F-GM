@@ -1,12 +1,12 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
 import { planLimitsFor } from '../lib/subscriptions';
 import { z } from 'zod';
-import { inviteExpiry, inviteLink, MAX_STAFF_PER_BRANCH, newInviteToken } from '../lib/staff';
-import { sendManagerInviteEmail } from '../lib/email';
 import { inviteSendLimiter } from '../lib/security';
+import { PERMISSION_DENIED, can, ensurePresetRoles, inScope, vendorAccess } from '../lib/vendorAccess';
+import { TeamError, inviteStaff, listStaff, removeFromBranch, updateStaff } from '../lib/vendorTeam';
 import {
   branchPatchSchema,
   branchSchema,
@@ -19,6 +19,10 @@ import {
  * A vendor's own branches, mounted at /api/vendor/branches. Branches can be
  * created while the vendor is still PENDING (sign-up collects them); selling
  * from them still needs approval, which listing creation enforces.
+ *
+ * Adding, closing, reopening and promoting branches, and every edit beyond pausing
+ * orders and opening hours, are the owner's alone. Staff see the branches they work on
+ * and may pause or set hours there if their role allows it (lib/vendorAccess.ts).
  */
 const router = Router();
 
@@ -28,15 +32,14 @@ const vendorOf = (userId: string) => prisma.vendorProfile.findUnique({ where: { 
 
 router.get(
   '/',
+  vendorAccess(),
   asyncHandler(async (req, res) => {
-    const vendor = await vendorOf(req.user!.sub);
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
-
+    const actor = req.vendorActor!;
     const branches = await prisma.branch.findMany({
-      where: { vendorId: vendor.id },
+      where: { vendorId: actor.vendorId, ...(actor.branchIds === null ? {} : { id: { in: actor.branchIds } }) },
       orderBy: [{ isMain: 'desc' }, { createdAt: 'asc' }]
     });
-    return res.json({ branches, maxBranches: (await planLimitsFor(vendor.id)).maxBranches });
+    return res.json({ branches, maxBranches: (await planLimitsFor(actor.vendorId)).maxBranches });
   })
 );
 
@@ -89,17 +92,29 @@ router.post(
   })
 );
 
+/** What staff may change on a branch, and the permission each needs. Anything else is the owner's. */
+const STAFF_BRANCH_FIELDS: Record<string, 'branches.pause' | 'branches.hours'> = {
+  acceptingOrders: 'branches.pause',
+  openingHours: 'branches.hours'
+};
+
 router.patch(
   '/:id',
+  vendorAccess(),
   asyncHandler(async (req, res) => {
     const result = branchPatchSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
 
-    const vendor = await vendorOf(req.user!.sub);
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
-
-    const existing = await findOwnBranch(vendor.id, req.params.id);
-    if (!existing) return res.status(404).json({ error: 'Branch not found' });
+    const actor = req.vendorActor!;
+    const existing = await findOwnBranch(actor.vendorId, req.params.id);
+    if (!existing || !inScope(actor, existing.id)) return res.status(404).json({ error: 'Branch not found' });
+    if (!actor.isOwner) {
+      for (const [key, value] of Object.entries(result.data)) {
+        if (value === undefined) continue;
+        const need = STAFF_BRANCH_FIELDS[key];
+        if (!need || !can(actor, need)) return res.status(403).json(PERMISSION_DENIED);
+      }
+    }
 
     const { openingHours, ...data } = result.data;
     const branch = await prisma.branch.update({
@@ -141,6 +156,58 @@ router.post(
  * Its listings drop off the marketplace because closed branches are filtered
  * from public reads.
  */
+/**
+ * Read before closing a branch (owner only, like closing): what stops showing, who is
+ * left with no open branch, and whether something stops the close now. Changes nothing.
+ */
+router.get(
+  '/:id/close-check',
+  asyncHandler(async (req, res) => {
+    const vendor = await vendorOf(req.user!.sub);
+    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
+    const branch = await findOwnBranch(vendor.id, req.params.id);
+    if (!branch) return res.status(404).json({ error: 'Branch not found' });
+
+    const [openOrders, listings, inStock, services, staff] = await Promise.all([
+      prisma.order.count({ where: { branchId: branch.id, status: { in: [...OPEN_ORDER_STATUSES] } } }),
+      prisma.gasListing.count({ where: { branchId: branch.id } }),
+      prisma.gasListing.count({ where: { branchId: branch.id, inStock: true } }),
+      prisma.serviceListing.findMany({
+        where: { vendorId: vendor.id, isActive: true, branches: { some: { branchId: branch.id } } },
+        select: { branches: { select: { branchId: true, branch: { select: { isActive: true } } } } }
+      }),
+      prisma.vendorStaff.findMany({
+        where: { vendorId: vendor.id, status: { in: ['INVITED', 'ACTIVE'] }, allBranches: false, branches: { some: { branchId: branch.id } } },
+        select: { branches: { select: { branchId: true, branch: { select: { isActive: true } } } } }
+      })
+    ]);
+    // Left with no other open branch once this one closes.
+    const stranded = (rows: { branches: { branchId: string; branch: { isActive: boolean } }[] }[]) =>
+      rows.filter((r) => !r.branches.some((x) => x.branchId !== branch.id && x.branch.isActive)).length;
+    const servicesOnlyHere = stranded(services);
+    const staffOnlyHere = stranded(staff);
+
+    let reason: { message: string; code: string } | null = null;
+    if (!branch.isActive) reason = { message: 'This branch is already closed.', code: 'ALREADY_CLOSED' };
+    else if (branch.isMain) reason = { message: 'Make another branch the main branch before closing this one.', code: 'IS_MAIN' };
+    else if (openOrders > 0)
+      reason = { message: `This branch has ${openOrders} open order${openOrders === 1 ? '' : 's'}. Complete or cancel them first.`, code: 'OPEN_ORDERS' };
+
+    return res.json({
+      branch: { id: branch.id, name: branch.name },
+      canClose: !reason,
+      reason,
+      openOrders,
+      listings,
+      inStockListings: inStock,
+      servicesOnlyHere,
+      servicesAlsoElsewhere: services.length - servicesOnlyHere,
+      staffOnlyHere,
+      staffAlsoElsewhere: staff.length - staffOnlyHere
+    });
+  })
+);
+
 router.post(
   '/:id/deactivate',
   asyncHandler(async (req, res) => {
@@ -197,97 +264,90 @@ router.post(
   })
 );
 
-// ── Branch staff ─────────────────────────────────────────────────────────────
+// ── Branch staff (before vendor staff roles) ──────────────────────────────────
+// The Branches screen of older app and web builds invites "managers" per branch. These
+// now work on the team (lib/vendorTeam.ts): an invite here makes a Branch manager for
+// this branch, and removing takes this branch away. New clients use /api/vendor/team.
 
 const inviteSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email address') });
 
+function teamFail(res: Response, err: unknown) {
+  if (err instanceof TeamError) return res.status(err.status).json({ error: err.message, code: err.code });
+  throw err;
+}
+
 router.get(
   '/:id/staff',
+  vendorAccess({ owner: true }),
   asyncHandler(async (req, res) => {
-    const vendor = await vendorOf(req.user!.sub);
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
-    const branch = await findOwnBranch(vendor.id, req.params.id);
+    const vendorId = req.vendorActor!.vendorId;
+    const branch = await findOwnBranch(vendorId, req.params.id);
     if (!branch) return res.status(404).json({ error: 'Branch not found' });
 
-    const staff = await prisma.branchStaff.findMany({
-      where: { branchId: branch.id, status: { not: 'REVOKED' } },
-      select: { id: true, email: true, status: true, expiresAt: true, createdAt: true, user: { select: { name: true } } },
-      orderBy: { createdAt: 'asc' }
-    });
-    return res.json({ staff });
+    const staff = await listStaff(vendorId, { branchId: branch.id });
+    // `user.name` is the shape older clients read.
+    return res.json({ staff: staff.map((s) => ({ ...s, user: s.name ? { name: s.name } : null })) });
   })
 );
 
-/**
- * Invite a manager by email. They get a one-time link to a private page where they
- * set a name and password (an existing manager account is simply linked). Re-inviting
- * issues a fresh link and invalidates the old one, which is also how an expired or
- * revoked invite is renewed. Whether the email already has an account is never
- * revealed to the vendor.
- */
 router.post(
   '/:id/staff',
   inviteSendLimiter,
+  vendorAccess({ owner: true }),
   asyncHandler(async (req, res) => {
     const result = inviteSchema.safeParse(req.body);
     if (!result.success) return res.status(400).json({ error: result.error.issues[0].message });
 
-    const vendor = await vendorOf(req.user!.sub);
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
-    const branch = await findOwnBranch(vendor.id, req.params.id);
+    const vendorId = req.vendorActor!.vendorId;
+    const branch = await findOwnBranch(vendorId, req.params.id);
     if (!branch) return res.status(404).json({ error: 'Branch not found' });
 
     const { email } = result.data;
-    if (email === (req.user!.email ?? '').toLowerCase()) {
-      return res.status(400).json({ error: 'You already have full access as the owner' });
+    try {
+      // Already on the team: give them this branch too (no new email).
+      const existing = await prisma.vendorStaff.findUnique({
+        where: { vendorId_email: { vendorId, email } },
+        include: { branches: { select: { branchId: true } } }
+      });
+      if (existing?.status === 'ACTIVE') {
+        const ids = existing.branches.map((b) => b.branchId);
+        if (existing.allBranches || ids.includes(branch.id)) {
+          return res.status(409).json({ error: 'That person already works on this branch' });
+        }
+        const staff = await updateStaff(vendorId, existing.id, { branchIds: [...ids, branch.id] });
+        return res.status(201).json({ staff, emailSent: false, added: true });
+      }
+
+      await ensurePresetRoles(vendorId);
+      const role = await prisma.vendorRole.findFirst({ where: { vendorId, presetKey: 'BRANCH_MANAGER', archivedAt: null } });
+      if (!role) {
+        return res.status(409).json({ error: 'Invite people from Team, where you choose their role.', code: 'USE_TEAM' });
+      }
+      const out = await inviteStaff(
+        { vendorId, userId: req.user!.sub, email: req.user!.email ?? '' },
+        { email, roleId: role.id, allBranches: false, branchIds: [branch.id] }
+      );
+      return res.status(201).json(out);
+    } catch (err) {
+      return teamFail(res, err);
     }
-
-    const existing = await prisma.branchStaff.findUnique({ where: { branchId_email: { branchId: branch.id, email } } });
-    if (existing?.status === 'ACTIVE') {
-      return res.status(409).json({ error: 'That person already manages this branch' });
-    }
-
-    const live = await prisma.branchStaff.count({
-      where: { branchId: branch.id, OR: [{ status: 'ACTIVE' }, { status: 'INVITED', expiresAt: { gt: new Date() } }] }
-    });
-    if (live >= MAX_STAFF_PER_BRANCH && existing?.status !== 'INVITED') {
-      return res.status(409).json({ error: `A branch can have up to ${MAX_STAFF_PER_BRANCH} managers`, code: 'STAFF_LIMIT' });
-    }
-
-    const { token, tokenHash } = newInviteToken();
-    const expiresAt = inviteExpiry();
-    const staff = await prisma.branchStaff.upsert({
-      where: { branchId_email: { branchId: branch.id, email } },
-      create: { branchId: branch.id, email, expiresAt, tokenHash },
-      update: { status: 'INVITED', userId: null, expiresAt, tokenHash },
-      select: { id: true, email: true, status: true, expiresAt: true }
-    });
-
-    const emailSent = await sendManagerInviteEmail({
-      to: email,
-      businessName: vendor.businessName,
-      branchName: branch.name,
-      link: inviteLink(token),
-      expiresAt
-    });
-    return res.status(201).json({ staff, emailSent });
   })
 );
 
-/** Revoke access immediately; the row stays as history. */
+/** Take this branch away from someone; with no branch left they lose access. */
 router.delete(
   '/:id/staff/:staffId',
+  vendorAccess({ owner: true }),
   asyncHandler(async (req, res) => {
-    const vendor = await vendorOf(req.user!.sub);
-    if (!vendor) return res.status(404).json({ error: 'Vendor profile not found' });
-    const branch = await findOwnBranch(vendor.id, req.params.id);
+    const vendorId = req.vendorActor!.vendorId;
+    const branch = await findOwnBranch(vendorId, req.params.id);
     if (!branch) return res.status(404).json({ error: 'Branch not found' });
-
-    const row = await prisma.branchStaff.findFirst({ where: { id: req.params.staffId, branchId: branch.id } });
-    if (!row) return res.status(404).json({ error: 'Staff member not found' });
-
-    await prisma.branchStaff.update({ where: { id: row.id }, data: { status: 'REVOKED' } });
-    return res.json({ message: 'Access revoked' });
+    try {
+      await removeFromBranch(vendorId, req.params.staffId, branch.id);
+      return res.json({ message: 'Access revoked' });
+    } catch (err) {
+      return teamFail(res, err);
+    }
   })
 );
 

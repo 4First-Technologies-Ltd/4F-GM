@@ -33,6 +33,8 @@ export interface ActivityEntry {
   metadata?: Prisma.InputJsonValue;
   client?: ActivityClient;
   ipAddress?: string | null;
+  /** The business it was done for (vendor staff roles), for the owner's activity log. */
+  vendorId?: string | null;
 }
 
 /** Browsers send "Mozilla/…"; the app's network stack (okhttp, CFNetwork) does not. */
@@ -63,7 +65,8 @@ export async function writeUserActivity(entry: ActivityEntry, snapshot?: { name:
         summary: entry.summary.slice(0, 500),
         metadata: entry.metadata,
         client: entry.client ?? null,
-        ipAddress: entry.ipAddress ?? null
+        ipAddress: entry.ipAddress ?? null,
+        vendorId: entry.vendorId ?? null
       }
     });
   } catch (err) {
@@ -135,6 +138,11 @@ export const ACTIVITY_RULES: Rule[] = [
     summary: (c) => `Switched to ${humanRole(c.body.role)}` },
   { method: 'PATCH', pattern: at('/api/auth/me'), action: 'PROFILE_UPDATED', resource: 'account',
     summary: (c) => `Updated their profile${fieldsOf(c.body)}` },
+  { method: 'PUT', pattern: at('/api/auth/me/household'), action: 'HOUSEHOLD_UPDATED', resource: 'account',
+    summary: () => 'Updated their household profile' },
+  { method: 'POST', pattern: at('/api/safety/incidents'), action: 'SAFETY_REPORTED', resource: 'safety_incident',
+    resourceId: (c) => (c.result as { incident?: { id?: string } }).incident?.id ?? null,
+    summary: (c) => `Reported a safety concern #${(c.result as { incident?: { number?: number } }).incident?.number ?? ''}` },
   { method: 'POST', pattern: at('/api/auth/me/phone/verify'), action: 'PHONE_VERIFIED', resource: 'account',
     summary: () => 'Verified their phone number' },
   { method: 'GET', pattern: at('/api/auth/me/data'), action: 'DATA_EXPORTED', resource: 'account',
@@ -175,6 +183,32 @@ export const ACTIVITY_RULES: Rule[] = [
     resourceId: (c) => c.p[0], summary: (c) => `Rejected order ${short(c.p[0])}${str(c.body.reason) ? `: ${str(c.body.reason, 200)}` : ''}` },
   { method: 'PATCH', pattern: at(`/api/vendor/orders/${ID}`), action: 'ORDER_STATUS_CHANGED', resource: 'order', role: 'VENDOR',
     resourceId: (c) => c.p[0], summary: (c) => `Set order ${short(c.p[0])} to ${humanRole(c.body.status)}` },
+
+  // ── Team (owner; vendor staff roles) ──
+  { method: 'POST', pattern: at('/api/vendor/team/staff'), action: 'STAFF_INVITED', resource: 'vendor_staff', role: 'VENDOR',
+    resourceId: (c) => c.result.staff?.id,
+    summary: (c) => `Invited ${str(c.body.email) || 'someone'} as ${str(c.result.staff?.role?.name) || 'staff'} (${str(c.result.staff?.scope) || 'their branches'})` },
+  { method: 'POST', pattern: at(`/api/vendor/team/staff/${ID}/resend`), action: 'STAFF_INVITE_RESENT', resource: 'vendor_staff', role: 'VENDOR',
+    resourceId: (c) => c.p[0], summary: (c) => `Re-sent the invite to ${str(c.result.staff?.email) || short(c.p[0])}` },
+  { method: 'PATCH', pattern: at(`/api/vendor/team/staff/${ID}`), action: 'STAFF_CHANGED', resource: 'vendor_staff', role: 'VENDOR',
+    resourceId: (c) => c.p[0],
+    summary: (c) => `Changed ${str(c.result.staff?.name) || str(c.result.staff?.email) || short(c.p[0])} to ${str(c.result.staff?.role?.name) || 'their role'} (${str(c.result.staff?.scope) || 'their branches'})` },
+  { method: 'DELETE', pattern: at(`/api/vendor/team/staff/${ID}`), action: 'STAFF_REMOVED', resource: 'vendor_staff', role: 'VENDOR',
+    resourceId: (c) => c.p[0], summary: (c) => `Removed staff member ${short(c.p[0])}` },
+  { method: 'POST', pattern: at('/api/vendor/team/roles'), action: 'STAFF_ROLE_CREATED', resource: 'vendor_role', role: 'VENDOR',
+    resourceId: (c) => c.result.role?.id, summary: (c) => `Created role "${str(c.result.role?.name) || str(c.body.name)}"` },
+  { method: 'POST', pattern: at(`/api/vendor/team/roles/${ID}/copy`), action: 'STAFF_ROLE_CREATED', resource: 'vendor_role', role: 'VENDOR',
+    resourceId: (c) => c.result.role?.id, summary: (c) => `Copied a role as "${str(c.result.role?.name)}"` },
+  { method: 'PATCH', pattern: at(`/api/vendor/team/roles/${ID}`), action: 'STAFF_ROLE_CHANGED', resource: 'vendor_role', role: 'VENDOR',
+    resourceId: (c) => c.p[0], summary: (c) => `Changed role "${str(c.result.role?.name) || short(c.p[0])}"${fieldsOf(c.body)}` },
+  { method: 'DELETE', pattern: at(`/api/vendor/team/roles/${ID}`), action: 'STAFF_ROLE_REMOVED', resource: 'vendor_role', role: 'VENDOR',
+    resourceId: (c) => c.p[0], summary: (c) => `Removed role ${short(c.p[0])}` },
+
+  // ── Business support inbox (owner and staff with "Contact 4FG support") ──
+  { method: 'POST', pattern: at('/api/vendor/support'), action: 'SUPPORT_TICKET_OPENED', resource: 'ticket',
+    resourceId: (c) => c.result.ticket?.id, summary: (c) => `Opened support ticket #${c.result.ticket?.number ?? ''} "${str(c.body.subject)}"` },
+  { method: 'POST', pattern: at(`/api/vendor/support/${ID}/messages`), action: 'SUPPORT_TICKET_REPLIED', resource: 'ticket',
+    resourceId: (c) => c.p[0], summary: (c) => `Replied on support ticket #${c.result.ticket?.number ?? short(c.p[0])}` },
 
   // ── Branches and managers (owner) ──
   { method: 'POST', pattern: at('/api/vendor/branches'), action: 'BRANCH_CREATED', resource: 'branch', role: 'VENDOR',
@@ -253,13 +287,15 @@ export const ACTIVITY_RULES: Rule[] = [
 
 /** Every action name, for the admin filter. */
 export const USER_ACTIONS = [
-  'SIGNED_UP', 'EMAIL_VERIFIED', 'SIGNED_IN', 'SIGN_IN_FAILED', 'PASSWORD_RESET', 'ROLE_SWITCHED', 'PROFILE_UPDATED',
+  'SIGNED_UP', 'EMAIL_VERIFIED', 'SIGNED_IN', 'SIGN_IN_FAILED', 'PASSWORD_RESET', 'ROLE_SWITCHED', 'PROFILE_UPDATED', 'HOUSEHOLD_UPDATED', 'SAFETY_REPORTED',
   'PHONE_VERIFIED', 'DATA_EXPORTED', 'BANK_ACCOUNT_CHANGED', 'ACCOUNT_DELETED',
   'ORDER_PLACED', 'ORDER_REVIEWED', 'PRODUCTS_REVIEWED', 'SERVICE_BOOKED', 'SERVICE_BOOKING_CANCELLED',
   'BUSINESS_PROFILE_SAVED', 'BUSINESS_PROFILE_UPDATED', 'PLAN_CHANGED', 'LISTING_CREATED', 'LISTING_UPDATED', 'LISTING_DELETED',
   'ORDER_ACCEPTED', 'ORDER_REJECTED', 'ORDER_STATUS_CHANGED', 'STOCK_CHANGED',
   'BRANCH_CREATED', 'BRANCH_UPDATED', 'BRANCH_MADE_MAIN', 'BRANCH_CLOSED', 'BRANCH_REOPENED', 'BRANCH_ORDERS_PAUSED', 'BRANCH_ORDERS_RESUMED',
   'MANAGER_INVITED', 'MANAGER_REMOVED',
+  'SUPPORT_TICKET_OPENED', 'SUPPORT_TICKET_REPLIED',
+  'STAFF_INVITED', 'STAFF_INVITE_RESENT', 'STAFF_CHANGED', 'STAFF_REMOVED', 'STAFF_ROLE_CREATED', 'STAFF_ROLE_CHANGED', 'STAFF_ROLE_REMOVED',
   'SERVICE_CREATED', 'SERVICE_UPDATED', 'SERVICE_REQUEST_ACCEPTED', 'SERVICE_REQUEST_DECLINED', 'SERVICE_REQUEST_STARTED',
   'SERVICE_REQUEST_CANCELLED', 'SERVICE_REQUEST_COMPLETED',
   'TRIAL_STARTED', 'SUBSCRIPTION_CHECKOUT_STARTED', 'SUBSCRIPTION_PLAN_CHANGED', 'SUBSCRIPTION_CANCELLED', 'SUBSCRIPTION_RESUMED', 'CARD_REMOVED',
@@ -320,8 +356,12 @@ export function userActivityMiddleware(req: Request, res: Response, next: NextFu
     if (!ok && !hit.rule.alsoOn?.includes(res.statusCode)) return;
     const entry = describe(hit.rule, hit.params, req.body, result);
     if (!entry) return;
+    // Vendor routes are shared by the owner and staff (lib/vendorAccess.ts): record the
+    // capacity the person actually acted in.
+    if (req.vendorActor) entry.role = req.vendorActor.isOwner ? 'VENDOR' : 'BRANCH_MANAGER';
+    const vendorId = req.vendorActor?.vendorId ?? null;
     void actorFor(req, hit.rule, (result ?? {}) as Record<string, any>)
-      .then((userId) => (userId ? writeUserActivity({ ...entry, userId, client: clientOf(req), ipAddress: req.ip ?? null }) : undefined))
+      .then((userId) => (userId ? writeUserActivity({ ...entry, userId, client: clientOf(req), ipAddress: req.ip ?? null, vendorId }) : undefined))
       .catch(() => undefined);
   });
   next();

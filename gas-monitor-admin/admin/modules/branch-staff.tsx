@@ -4,19 +4,38 @@ import { formatDate, formatDateTime, formatRelative } from '@/admin/primitives/f
 import type { BranchStaffRow } from './types';
 
 /**
- * Branch staff — which managers can run which branch. Read-only: the vendor
- * owner invites and revokes; an admin who needs to cut access suspends the
- * branch (Vendors → detail) or the account (All users).
+ * Business staff: who works for which business, in which role, on which branches
+ * (vendor staff roles). Read-only: the business owner invites, changes and removes
+ * staff; an admin who needs to cut access suspends the branch (Vendors → detail) or
+ * the account (All users).
  */
 
 const data = createDataSource<BranchStaffRow>({ path: '/branch-staff' });
 
-const place = (r: BranchStaffRow) => [r.branch.city, r.branch.state].filter(Boolean).join(', ');
+/** Plain words for the permission keys the backend sends (lib/vendorAccess.ts). */
+const PERMISSION_LABELS: Record<string, string> = {
+  'orders.view': 'See orders',
+  'orders.respond': 'Accept or reject orders',
+  'stock.update': 'Update stock',
+  'products.edit': 'Add and edit products',
+  'prices.edit': 'Change prices',
+  'branches.pause': 'Pause orders',
+  'branches.hours': 'Edit opening hours',
+  'services.view': 'See service bookings',
+  'services.handle': 'Handle service bookings',
+  'services.edit': 'Add and edit services',
+  'earnings.view': 'See earnings',
+  'reviews.view': 'See reviews',
+  'support.tickets': 'Contact 4FG support'
+};
+
+const branchState = (b: BranchStaffRow['branches'][number]) =>
+  b.suspendedAt ? 'suspended by 4FG' : b.isActive ? null : 'closed';
 
 export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
   resource: 'branchStaff',
-  label: 'Branch staff',
-  labelSingular: 'Manager',
+  label: 'Business staff',
+  labelSingular: 'Staff member',
   readOnly: true,
 
   primaryKey: 'id',
@@ -25,7 +44,7 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
   columns: [
     {
       key: 'email',
-      header: 'Manager',
+      header: 'Person',
       accessor: (r) => r.user?.name ?? r.email,
       sortable: true,
       priority: 1,
@@ -37,17 +56,18 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
       )
     },
     {
-      key: 'branch',
-      header: 'Branch',
-      accessor: (r) => r.branch.name,
+      key: 'business',
+      header: 'Business',
+      accessor: (r) => r.vendor.businessName,
       priority: 1,
       render: (r) => (
         <>
-          {r.branch.name}
-          <span className="adm-td-sub">{r.branch.vendor.businessName}</span>
+          {r.vendor.businessName}
+          <span className="adm-td-sub">{r.role.name}</span>
         </>
       )
     },
+    { key: 'scope', header: 'Branches', accessor: (r) => r.scope, priority: 2 },
     { key: 'status', header: 'Access', accessor: (r) => r.displayStatus, type: 'status', sortable: true, priority: 1 },
     {
       key: 'createdAt',
@@ -69,17 +89,17 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
         { value: 'ACTIVE', label: 'Active' },
         { value: 'INVITED', label: 'Invited' },
         { value: 'EXPIRED', label: 'Expired' },
-        { value: 'REVOKED', label: 'Revoked' }
+        { value: 'REVOKED', label: 'Removed' }
       ]
     }
   ],
 
-  search: { placeholder: 'Search manager, branch or business…' },
+  search: { placeholder: 'Search person, role, branch or business…' },
   defaultSort: { field: 'createdAt', direction: 'desc' },
 
   detail: {
     title: (r) => r.user?.name ?? r.email,
-    subtitle: (r) => `${r.branch.name} · ${r.branch.vendor.businessName}`,
+    subtitle: (r) => `${r.role.name} · ${r.vendor.businessName}`,
     statusField: 'displayStatus',
     sections: [
       {
@@ -87,12 +107,32 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
         fields: [
           { key: 'email', label: 'Invited email', accessor: (r) => r.email },
           { key: 'displayStatus', label: 'Status', accessor: (r) => r.displayStatus, type: 'status' },
+          { key: 'role', label: 'Role', accessor: (r) => r.role.name },
+          {
+            key: 'permissions',
+            label: 'Can',
+            accessor: (r) => r.role.permissions.map((p) => PERMISSION_LABELS[p] ?? p).join(', ') || null
+          },
+          {
+            key: 'branches',
+            label: 'Branches',
+            accessor: (r) =>
+              r.allBranches
+                ? 'All branches'
+                : r.branches
+                    .map((b) => {
+                      const note = branchState(b);
+                      return note ? `${b.name} (${note})` : b.name;
+                    })
+                    .join(', ') || null
+          },
           { key: 'createdAt', label: 'Invited', accessor: (r) => r.createdAt, type: 'date' },
           {
             key: 'expiresAt',
             label: 'Invite expires',
             accessor: (r) => (r.status === 'INVITED' ? formatDate(r.expiresAt) : null)
           },
+          { key: 'revokedAt', label: 'Removed', accessor: (r) => (r.revokedAt ? formatDate(r.revokedAt) : null) },
           { key: 'updatedAt', label: 'Last changed', accessor: (r) => r.updatedAt, type: 'date' }
         ]
       },
@@ -105,17 +145,8 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
         ]
       },
       {
-        title: 'Branch',
-        fields: [
-          { key: 'branch', label: 'Branch', accessor: (r) => r.branch.name },
-          { key: 'vendor', label: 'Business', accessor: (r) => r.branch.vendor.businessName },
-          { key: 'place', label: 'Location', accessor: (r) => place(r) },
-          {
-            key: 'branchState',
-            label: 'Branch state',
-            accessor: (r) => (r.branch.suspendedAt ? 'Suspended by 4FG' : r.branch.isActive ? 'Open' : 'Closed by the owner')
-          }
-        ]
+        title: 'Business',
+        fields: [{ key: 'vendor', label: 'Business', accessor: (r) => r.vendor.businessName }]
       }
     ]
   },
@@ -125,7 +156,7 @@ export const branchStaffModule: ResourceConfig<BranchStaffRow> = {
   data,
 
   emptyState: {
-    title: 'No branch managers yet',
-    description: 'Managers appear here once a vendor invites them from the Branches screen in the app.'
+    title: 'No business staff yet',
+    description: 'Staff appear here once a business owner invites them from Team.'
   }
 };

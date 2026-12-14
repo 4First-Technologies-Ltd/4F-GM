@@ -168,7 +168,7 @@ async function collect(now: Date, s: DispatchSettings, riderSharePercent: number
         AND: [riderJobFilter(false)]
       },
       select: {
-        id: true, consumerId: true, poolEnteredAt: true, deliveryFee: true, supplierName: true,
+        id: true, consumerId: true, poolEnteredAt: true, deliveryFee: true, customerFare: true, fareStatus: true, supplierName: true,
         vendor: { select: { businessName: true, userId: true } },
         branch: { select: { lat: true, lng: true } }
       },
@@ -203,7 +203,8 @@ async function collect(now: Date, s: DispatchSettings, riderSharePercent: number
     pool: pool.map<PoolOrder>((o) => ({
       id: o.id,
       vendorName: o.vendor?.businessName ?? o.supplierName ?? '4FG',
-      riderPay: riderPayFor(o.deliveryFee, riderSharePercent),
+      // While negotiating, riders are offered the customer's fare.
+      riderPay: riderPayFor(o.fareStatus === 'NEGOTIATING' ? (o.customerFare ?? o.deliveryFee) : o.deliveryFee, riderSharePercent),
       episode: o.poolEnteredAt!,
       pickup: o.branch?.lat != null && o.branch?.lng != null ? { lat: o.branch.lat, lng: o.branch.lng } : null,
       excludeUserIds: [o.consumerId, o.vendor?.userId].filter((x): x is string => !!x)

@@ -8,6 +8,7 @@ import { orderBy, paginated, parseListQuery } from '../../lib/listQuery';
 import { writeAuditLog } from '../../lib/audit';
 import { sendTicketReplyEmail } from '../../lib/email';
 import { createTicket, slaDueFor } from '../../lib/tickets';
+import { notifyBusinessOfReply } from '../../lib/businessSupport';
 
 /**
  * Support inbox. Unlike most admin mutations, ticket work is open to every
@@ -117,7 +118,7 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const query = parseListQuery(req);
-    const { status, priority, category, assignee, sla } = req.query;
+    const { status, priority, category, assignee, sla, source } = req.query;
 
     const where: Prisma.TicketWhereInput = {};
     if (status === 'active') where.status = { in: OPEN_STATUSES };
@@ -126,6 +127,8 @@ router.get(
     if (typeof category === 'string' && category in TicketCategory) where.category = category as TicketCategory;
     if (assignee === 'me') where.assigneeId = adminId(req);
     else if (assignee === 'unassigned') where.assigneeId = null;
+    // Tickets from businesses' dashboards (business support inbox).
+    if (source === 'business') where.vendorId = { not: null };
     if (sla === 'breached') {
       where.status = { in: OPEN_STATUSES };
       where.firstResponseAt = null;
@@ -137,6 +140,7 @@ router.get(
         { subject: { contains: query.q, mode: 'insensitive' } },
         { requesterName: { contains: query.q, mode: 'insensitive' } },
         { requesterEmail: { contains: query.q, mode: 'insensitive' } },
+        { vendor: { businessName: { contains: query.q, mode: 'insensitive' } } },
         ...(Number.isInteger(number) ? [{ number }] : [])
       ];
     }
@@ -144,7 +148,7 @@ router.get(
     const [data, total] = await Promise.all([
       prisma.ticket.findMany({
         where,
-        include: { _count: { select: { messages: true } } },
+        include: { _count: { select: { messages: true } }, vendor: { select: { id: true, businessName: true } } },
         orderBy: orderBy(query, ['lastMessageAt', 'createdAt', 'priority', 'slaDueAt'] as const, 'lastMessageAt'),
         skip: query.skip,
         take: query.take
@@ -164,6 +168,7 @@ router.get(
       include: {
         messages: { orderBy: { createdAt: 'asc' } },
         requester: { select: { id: true, name: true, role: true, phone: true, createdAt: true } },
+        vendor: { select: { id: true, businessName: true, phone: true } },
         order: {
           select: { id: true, status: true, totalAmount: true, cylinderSize: true, quantity: true, createdAt: true }
         }
@@ -340,6 +345,8 @@ router.post(
         subject: ticket.subject,
         body
       });
+      // A business's ticket: tell the person who opened it and the owner in the app as well.
+      await notifyBusinessOfReply(ticket);
       await writeAuditLog(req, {
         action: 'TICKET_REPLIED',
         resource: 'ticket',

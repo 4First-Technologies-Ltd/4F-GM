@@ -9,6 +9,7 @@ import { DeliveryPinModal } from '@/components/delivery-pin-modal';
 import { riderApi, RiderOrder } from '@/lib/api';
 import { OrderChat } from '@/components/order-chat';
 import { currentPosition } from '@/components/rider-job-pool';
+import { TopUpWaitBanner } from '@/components/rider-fare-actions';
 import {
   RIDER_STATUS_META, fmtNaira, nextRiderAction, orderRef, supplierLabel, callNumber, openInMaps, pickupAddress,
 } from '@/lib/riderOrders';
@@ -165,6 +166,10 @@ export default function RiderOrderDetailScreen() {
               </View>
             )}
 
+            {order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED' && (
+              <TopUpWaitBanner agreedFare={order.agreedFare} dueAt={order.topUpDueAt} />
+            )}
+
             <ContactRow
               icon="storefront.fill"
               title="Pick up from"
@@ -204,16 +209,18 @@ export default function RiderOrderDetailScreen() {
 
           {action && (
             <View style={s.footer}>
-              <TouchableOpacity
-                style={[s.primaryBtn, advancing && { opacity: 0.7 }]}
-                onPress={handleAdvance}
-                disabled={advancing}
-                activeOpacity={0.85}
-              >
-                {advancing
-                  ? <ActivityIndicator color="#fff" />
-                  : <Text style={s.primaryBtnText}>{action.label}</Text>}
-              </TouchableOpacity>
+              {!(order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED') && (
+                <TouchableOpacity
+                  style={[s.primaryBtn, advancing && { opacity: 0.7 }]}
+                  onPress={handleAdvance}
+                  disabled={advancing}
+                  activeOpacity={0.85}
+                >
+                  {advancing
+                    ? <ActivityIndicator color="#fff" />
+                    : <Text style={s.primaryBtnText}>{action.label}</Text>}
+                </TouchableOpacity>
+              )}
               {order.status === 'ACCEPTED' && (
                 <TouchableOpacity onPress={handleRelease} disabled={advancing} activeOpacity={0.7} style={{ alignItems: 'center', paddingTop: 12 }}>
                   <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', textDecorationLine: 'underline' }}>Give job back</Text>

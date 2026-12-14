@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { RiderDeliveries } from '@/components/rider/RiderDeliveries';
 import { CompanyFleet } from '@/components/company/CompanyFleet';
-import { ManagerOrders } from '@/components/manager/ManagerOrders';
+import { StaffHome } from '@/components/staff/StaffHome';
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -19,7 +19,7 @@ export default function DashboardPage() {
 
   if (user?.role === 'RIDER') return <RiderDeliveries />;
   if (user?.role === 'LOGISTICS_COMPANY') return <CompanyFleet />;
-  if (user?.role === 'BRANCH_MANAGER') return <ManagerOrders />;
+  if (user?.role === 'BRANCH_MANAGER') return <StaffHome />;
 
   if (user?.role === 'VENDOR') {
     return (

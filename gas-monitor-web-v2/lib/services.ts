@@ -45,7 +45,10 @@ export interface PublicService {
   rating: { average: number; count: number };
   /** Featured by 4FG or by the business's plan. */
   featured?: boolean;
+  /** The branch nearest the visitor (else the first); null = the whole business. */
   branch: { id: string; name: string; isMain: boolean; city: string | null; state: string | null } | null;
+  /** Every branch it is offered from (empty = the whole business). */
+  branches?: { id: string; name: string; isMain: boolean; city: string | null; state: string | null }[];
   vendor: { id: string; businessName: string; city: string | null; state: string | null; logoUrl: string | null; verified: boolean };
 }
 
@@ -70,7 +73,12 @@ export interface CustomerServiceRequest {
 
 export interface VendorService {
   id: string;
+  /** LEGACY: the first branch. */
   branchId: string | null;
+  /** The branches it is offered from; empty = the whole business. */
+  branchIds?: string[];
+  /** False for staff when it also covers branches they do not work on. */
+  canEdit?: boolean;
   category: ServiceCategory;
   title: string;
   description: string | null;
@@ -84,6 +92,10 @@ export interface VendorService {
 
 export interface VendorServiceRequest {
   id: string;
+  /** The branch serving the visit (nearest the address); null = the business as a whole. */
+  branch?: { id: string; name: string } | null;
+  /** Staff never see the customer's name (vendor staff roles); `customer.name` is then a placeholder. */
+  customerHidden?: boolean;
   status: ServiceRequestStatus;
   address: string;
   preferredTime: string;
@@ -105,6 +117,8 @@ export type ServicePayload = {
   areas?: string[];
   radiusKm?: number | null;
   branchId?: string | null;
+  /** The branches it is offered from; [] = the whole business. Wins over branchId. */
+  branchIds?: string[];
   isActive?: boolean;
 };
 

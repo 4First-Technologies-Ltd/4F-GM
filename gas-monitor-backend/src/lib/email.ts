@@ -57,47 +57,107 @@ export async function sendOtpEmail(to: string, code: string, purpose: OtpEmailPu
 }
 
 /**
- * Email a branch-manager invite with its one-time link. Returns whether it was
- * handed to Resend, so the vendor can be told when the invite was saved but the
+ * Email a staff invite (vendor staff roles) with its one-time link. Returns whether it
+ * was handed to Resend, so the owner can be told when the invite was saved but the
  * email did not go out. Outside production the link is logged when email is not
  * configured (like OTPs); in production it never is.
  */
-export async function sendManagerInviteEmail(input: {
+export async function sendStaffInviteEmail(input: {
   to: string;
   businessName: string;
-  branchName: string;
+  /** The role they are given, e.g. "Store keeper". */
+  roleName: string;
+  /** "All branches" or the branch names (lib/staff.ts scopeLabel). */
+  scope: string;
   link: string;
   expiresAt: Date;
 }): Promise<boolean> {
   const resend = getClient();
   if (!resend) {
     const detail = process.env.NODE_ENV !== 'production' ? `: ${input.link}` : '';
-    console.warn(`[email] RESEND_API_KEY not set — manager invite for ${input.to} not sent${detail}`);
+    console.warn(`[email] RESEND_API_KEY not set — staff invite for ${input.to} not sent${detail}`);
     return false;
   }
 
   const { error } = await resend.emails.send({
     from: EMAIL_FROM,
     to: input.to,
-    subject: `${input.businessName} invited you to manage ${input.branchName}`,
+    subject: `${input.businessName} invited you to join their team`,
     html: `
       <div style="font-family: -apple-system, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px;">
         <p style="font-size: 13px; font-weight: 700; letter-spacing: 0.5px; color: #2d7450; text-transform: uppercase; margin: 0 0 24px;">4FG Smart Gas Monitor</p>
-        <h1 style="font-size: 20px; margin: 0 0 12px;">You've been invited to manage a branch</h1>
+        <h1 style="font-size: 20px; margin: 0 0 12px;">You have been invited to join a business</h1>
+        <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 12px;">
+          <strong>${escapeHtml(input.businessName)}</strong> invited you to work with them on 4FG Smart Gas Monitor.
+        </p>
         <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 24px;">
-          <strong>${escapeHtml(input.businessName)}</strong> invited you to run orders and stock for
-          <strong>${escapeHtml(input.branchName)}</strong> on 4FG Smart Gas Monitor.
+          Role: <strong>${escapeHtml(input.roleName)}</strong><br />
+          Branches: <strong>${escapeHtml(input.scope)}</strong>
         </p>
         <p style="margin: 0 0 24px;">
-          <a href="${escapeHtml(input.link)}" style="display: inline-block; background: #2d7450; color: #fff; text-decoration: none; font-weight: 700; padding: 12px 22px; border-radius: 8px;">Set up your account</a>
+          <a href="${escapeHtml(input.link)}" style="display: inline-block; background: #2d7450; color: #fff; text-decoration: none; font-weight: 700; padding: 12px 22px; border-radius: 8px;">Accept the invitation</a>
         </p>
-        <p style="font-size: 13px; color: #888; line-height: 1.5;">This link works once and expires on ${input.expiresAt.toUTCString()}. If you weren't expecting this, you can safely ignore this email.</p>
+        <p style="font-size: 13px; color: #888; line-height: 1.5;">This link works once and expires on ${input.expiresAt.toUTCString()}. If you were not expecting this, you can ignore this email.</p>
       </div>
     `
   });
 
   if (error) {
-    console.error(`[email] Resend failed to send a manager invite to ${input.to}:`, error);
+    console.error(`[email] Resend failed to send a staff invite to ${input.to}:`, error);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Email a rider their logistics-company invite. There is no token: the invite is
+ * claimed when a rider account with this verified email has a rider profile
+ * (`claimFleetInvite`), so the email only tells them how to get there.
+ * Returns whether it was handed to Resend.
+ */
+export async function sendFleetInviteEmail(input: {
+  to: string;
+  companyName: string;
+  expiresAt: Date;
+}): Promise<boolean> {
+  const resend = getClient();
+  if (!resend) {
+    console.warn(`[email] RESEND_API_KEY not set — fleet invite for ${input.to} not sent`);
+    return false;
+  }
+
+  const base = (process.env.WEB_APP_URL ?? 'https://4fgmonitor.com').replace(/\/+$/, '');
+  const signUp = `${base}/sign-up?role=rider`;
+  const signIn = `${base}/sign-in`;
+  const company = escapeHtml(input.companyName);
+
+  const { error } = await resend.emails.send({
+    from: EMAIL_FROM,
+    to: input.to,
+    subject: `${input.companyName} invited you to ride with them on 4FG`,
+    html: `
+      <div style="font-family: -apple-system, Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px 24px;">
+        <p style="font-size: 13px; font-weight: 700; letter-spacing: 0.5px; color: #2d7450; text-transform: uppercase; margin: 0 0 24px;">4FG Smart Gas Monitor</p>
+        <h1 style="font-size: 20px; margin: 0 0 12px;">You've been invited to join a rider fleet</h1>
+        <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 16px;">
+          <strong>${company}</strong> invited you to deliver gas orders as one of their riders on 4FG Smart Gas Monitor.
+        </p>
+        <p style="font-size: 15px; color: #444; line-height: 1.5; margin: 0 0 24px;">
+          Sign up as a <strong>Rider</strong> with this email address (${escapeHtml(input.to)}) in the 4FG app or on the website,
+          verify your email and fill in your rider details. You join the fleet automatically.
+          Already a 4FG rider with this email? Just sign in.
+        </p>
+        <p style="margin: 0 0 16px;">
+          <a href="${escapeHtml(signUp)}" style="display: inline-block; background: #2d7450; color: #fff; text-decoration: none; font-weight: 700; padding: 12px 22px; border-radius: 8px;">Sign up as a rider</a>
+        </p>
+        <p style="font-size: 14px; margin: 0 0 24px;"><a href="${escapeHtml(signIn)}" style="color: #2d7450;">I already have an account</a></p>
+        <p style="font-size: 13px; color: #888; line-height: 1.5;">This invite expires on ${input.expiresAt.toUTCString()}. If you weren't expecting this, you can safely ignore this email.</p>
+      </div>
+    `
+  });
+
+  if (error) {
+    console.error(`[email] Resend failed to send a fleet invite to ${input.to}:`, error);
     return false;
   }
   return true;

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { withTidySizes } from '../lib/cylinderSizes';
 import { Prisma, type ListingKind } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { asyncHandler } from '../lib/asyncHandler';
@@ -87,7 +88,8 @@ export function toPublic<
 >({ imageKey, imageKeys, featuredUntil, ...listing }: T, now = new Date()) {
   const { openingHours, acceptingOrders, ...branch } = listing.branch ?? ({} as { openingHours?: unknown; acceptingOrders?: boolean });
   return {
-    ...listing,
+    // Sizes in one spelling, smallest first, old free-text weights included (lib/cylinderSizes.ts).
+    ...withTidySizes(listing as typeof listing & { cylinderSizes?: string[]; otherSizes?: string | null; kind?: string | null }),
     branch: listing.branch ? { ...branch, hours: weekSummary(openingHours) } : null,
     availability: branchAvailability(listing.branch ? { openingHours, acceptingOrders } : null, now),
     imageUrl: publicImageUrl(imageKey),

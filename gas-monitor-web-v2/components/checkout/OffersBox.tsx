@@ -4,7 +4,10 @@ import { useEffect, useState } from 'react';
 import { Tag } from 'lucide-react';
 import { ordersApi, type InitializeOrderPayload, type OrderQuote } from '@/lib/api';
 
-type Item = Omit<InitializeOrderPayload, 'deliveryAddress' | 'promoCode' | 'useFreeDelivery' | 'paymentProvider'>;
+type Item = Omit<InitializeOrderPayload, 'deliveryAddress' | 'promoCode' | 'useFreeDelivery' | 'paymentProvider'> & {
+  /** Lets the server locate the address to price delivery by distance. */
+  deliveryAddress?: string;
+};
 
 /**
  * Promo code and referral free delivery at checkout (signed-in customers). Asks the

@@ -10,6 +10,7 @@ import { ordersApi, type ConsumerOrder, type OrderStatus } from '@/lib/api';
 import { RateOrder } from '@/components/rate-order';
 import { BuyAgainButton, RateProducts } from '@/components/order-again';
 import { OrderChat, RiderTracking } from '@/components/order-chat';
+import { FareNegotiation, isNegotiating } from '@/components/fare-negotiation';
 import {
   statusMetaFor, statusContentFor, TIMELINE_STEPS, fmtPrice, fmtDate, fmtTime, initialsOf, shortRef, supplierOf,
 } from '@/app/order/_shared';
@@ -264,6 +265,9 @@ export default function OrderDetailScreen() {
             <Text style={[s.bannerSub, { color: meta.color + 'BB' }]}>{content.sub}</Text>
           </View>
         </View>
+
+        {/* Open bidding: choose a rider, or pay the rest of the agreed fare. */}
+        {isNegotiating(order) && <FareNegotiation order={order} onSettled={load} />}
 
         {/* Delivery PIN: the rider can only complete the delivery with it. */}
         {!!order.deliveryPin && ['CONFIRMED', 'ACCEPTED', 'OUT_FOR_DELIVERY'].includes(order.status) && (

@@ -7,9 +7,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { vendorApi, Branch, BranchInput, StaffMember } from '@/lib/api';
+import { vendorApi, Branch, BranchInput, StaffMember, type BranchCloseCheck } from '@/lib/api';
+import { DangerConfirm } from '@/components/danger-confirm';
+import { BRANCH_CLOSE_STAYS, branchCloseEffects } from '@/lib/dangerText';
 import { useDrawer } from './_layout';
 import { OpeningHoursEditor, hoursError, hoursSummary } from '@/components/opening-hours-editor';
+import { LocationPicker } from '@/components/location-picker';
 
 const C = {
   bg: '#EDF7ED',
@@ -97,12 +100,13 @@ function BranchManagers({ branchId }: { branchId: string }) {
   return (
     <View style={{ marginTop: 6 }}>
       <TouchableOpacity onPress={toggle}>
-        <Text style={s.link}>{open ? 'Hide managers' : 'Managers'}</Text>
+        <Text style={s.link}>{open ? 'Hide staff' : 'Staff on this branch'}</Text>
       </TouchableOpacity>
       {open && (
         <View style={{ gap: 8, marginTop: 8 }}>
           <Text style={s.branchLine}>
-            Managers can run this branch&apos;s orders and stock. They cannot see earnings, documents or other branches.
+            Inviting someone here makes them a Branch manager for this branch. To choose another role or more branches,
+            use Team in the menu.
           </Text>
           {staff === null && !err && <ActivityIndicator color={C.accent} size="small" />}
           {staff?.map((m) => (
@@ -181,7 +185,8 @@ export default function BranchesScreen() {
 
   function openEdit(b: Branch) {
     setForm({
-      name: b.name, address: b.address, city: b.city ?? '', state: b.state ?? '', phone: b.phone,
+      name: b.name, address: b.address, city: b.city ?? '', lga: b.lga ?? '', state: b.state ?? '', phone: b.phone,
+      ...(b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : {}),
       openingHours: b.openingHours ?? null,
     });
     setFormErr('');
@@ -200,7 +205,10 @@ export default function BranchesScreen() {
       address: form.address.trim(),
       phone: form.phone.trim(),
       ...(form.city?.trim() ? { city: form.city.trim() } : {}),
+      // Sent on edits even when empty, so it can be cleared.
+      ...(form.lga?.trim() || editing !== 'new' ? { lga: form.lga?.trim() ?? '' } : {}),
       ...(form.state?.trim() ? { state: form.state.trim() } : {}),
+      ...(form.lat != null && form.lng != null ? { lat: form.lat, lng: form.lng } : {}),
       // A new branch with no hours leaves them out; an edit sends null to clear them.
       ...(form.openingHours ? { openingHours: form.openingHours } : editing === 'new' ? {} : { openingHours: null }),
     };
@@ -242,15 +250,29 @@ export default function BranchesScreen() {
     }
   }
 
+  // Closing: read what it would affect from the server, then a sheet that must be typed through.
+  const [closing, setClosing] = useState<Branch | null>(null);
+  const [closeCheck, setCloseCheck] = useState<BranchCloseCheck | null>(null);
+  const [closeError, setCloseError] = useState<string | null>(null);
   function confirmClose(b: Branch) {
-    Alert.alert(
-      `Close ${b.name}?`,
-      'Its listings stop showing to customers. You can reopen it later.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Close branch', style: 'destructive', onPress: () => run(b.id, 'deactivate') },
-      ],
-    );
+    setClosing(b);
+    setCloseCheck(null);
+    setCloseError(null);
+    vendorApi.branchCloseCheck(b.id).then(setCloseCheck).catch((err) => setCloseError(err instanceof Error ? err.message : 'Could not check this branch. Try again.'));
+  }
+  async function doClose() {
+    if (!closing) return;
+    setBusyId(closing.id);
+    setCloseError(null);
+    try {
+      await vendorApi.branchAction(closing.id, 'deactivate');
+      setClosing(null);
+      await load();
+    } catch (err) {
+      setCloseError(err instanceof Error ? err.message : 'Could not close the branch.');
+    } finally {
+      setBusyId(null);
+    }
   }
 
   const field = (key: keyof BranchInput, label: string, placeholder: string, extra?: object) => (
@@ -305,8 +327,18 @@ export default function BranchesScreen() {
               {field('name', 'Branch name', 'e.g. Lekki Phase 1')}
               {field('address', 'Address', 'Street and area', { multiline: true })}
               {field('city', 'City', 'e.g. Lagos')}
+              {field('lga', 'Local government area (optional)', 'e.g. Eti-Osa')}
               {field('state', 'State', 'e.g. Lagos')}
               {field('phone', 'Branch phone', '080XXXXXXXX', { keyboardType: 'phone-pad' })}
+              <LocationPicker
+                key={editing}
+                label="Branch on the map"
+                value={form.lat != null && form.lng != null ? { lat: form.lat, lng: form.lng } : null}
+                onChange={(p) => setForm((f) => ({ ...f, lat: p.lat, lng: p.lng }))}
+                address={form.address}
+                city={form.city}
+                state={form.state}
+              />
               <OpeningHoursEditor
                 value={form.openingHours ?? null}
                 onChange={(v) => setForm((f) => ({ ...f, openingHours: v }))}
@@ -347,6 +379,13 @@ export default function BranchesScreen() {
               )}
               <Text style={s.branchLine}>{b.phone}</Text>
               <Text style={s.branchLine}>{hoursSummary(b.openingHours)}</Text>
+              {(b.lat == null || b.lng == null) && (
+                <TouchableOpacity onPress={() => openEdit(b)} activeOpacity={0.7}>
+                  <Text style={[s.branchLine, { color: C.amber, fontWeight: '700' }]}>
+                    No map pin yet, so delivery fares and distances from this branch are guesses. Set it
+                  </Text>
+                </TouchableOpacity>
+              )}
               {b.isActive && !b.suspendedAt && (
                 <View style={[s.row, { marginTop: 4 }]}>
                   <Text style={[s.branchLine, { flex: 1 }, b.acceptingOrders === false && { color: C.amber, fontWeight: '700' }]}>
@@ -391,6 +430,22 @@ export default function BranchesScreen() {
           <View style={{ height: 32 }} />
         </ScrollView>
       )}
+      <DangerConfirm
+        visible={!!closing}
+        onClose={() => setClosing(null)}
+        title={`Close ${closing?.name ?? 'this branch'}?`}
+        intro="Closing takes this branch off 4FG until you reopen it. Nothing is deleted."
+        loading={!closeCheck && !closeError}
+        blocker={closeCheck?.reason?.message ?? null}
+        happens={closeCheck ? branchCloseEffects(closeCheck) : []}
+        stays={BRANCH_CLOSE_STAYS}
+        confirmWord={closing?.name ?? ''}
+        acknowledge="I understand customers will not be able to order from this branch while it is closed."
+        confirmLabel="Close branch"
+        busy={!!closing && busyId === closing.id}
+        error={closeError}
+        onConfirm={doClose}
+      />
     </SafeAreaView>
   );
 }

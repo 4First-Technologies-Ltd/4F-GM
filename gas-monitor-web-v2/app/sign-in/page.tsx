@@ -17,7 +17,7 @@ const ROLE_LABEL: Record<UserRole, string> = {
   CONSUMER: 'Consumer',
   VENDOR: 'Vendor',
   RIDER: 'Rider',
-  BRANCH_MANAGER: 'Branch manager',
+  BRANCH_MANAGER: 'Business staff',
   LOGISTICS_COMPANY: 'Logistics company'
 };
 

@@ -99,7 +99,7 @@ export const NAVIGATION: NavSection[] = [
       },
       { label: 'Logistics companies', route: '/dashboard/companies', icon: IconPackage, permission: 'companies.read' },
       {
-        label: 'Branch staff',
+        label: 'Business staff',
         route: '/dashboard/branch-staff',
         icon: IconUsers,
         permission: 'branchStaff.read'
@@ -119,6 +119,7 @@ export const NAVIGATION: NavSection[] = [
         badge: { key: 'pendingOrders', tone: 'warning' }
       },
       { label: 'Dispatch', route: '/dashboard/dispatch', icon: IconBike, permission: 'dispatch.read' },
+      { label: 'Rider bidding', route: '/dashboard/bidding', icon: IconChartBar, permission: 'orders.read' },
       { label: 'Listings', route: '/dashboard/listings', icon: IconTag, permission: 'listings.read' },
       {
         label: 'Support inbox',
@@ -167,7 +168,13 @@ export const NAVIGATION: NavSection[] = [
     items: [
       { label: 'Ops briefing', route: '/dashboard/briefing', icon: IconBriefing, permission: 'briefing.read' },
       { label: 'Analytics', route: '/dashboard/analytics', icon: IconChartBar, permission: 'analytics.read' },
-      { label: 'App usage', route: '/dashboard/usage', icon: IconActivity, permission: 'usage.read' }
+      { label: 'App usage', route: '/dashboard/usage', icon: IconActivity, permission: 'usage.read' },
+      { label: 'Data intelligence', route: '/dashboard/data', icon: IconChartBar, permission: 'data.read' },
+      { label: 'Market intelligence', route: '/dashboard/market', icon: IconTarget, permission: 'market.read' },
+      { label: 'Forecasts', route: '/dashboard/forecasts', icon: IconActivity, permission: 'forecasts.read' },
+      { label: 'Safety incidents', route: '/dashboard/safety', icon: IconShield, permission: 'safety.read' },
+      { label: 'Cylinders', route: '/dashboard/cylinders', icon: IconPackage, permission: 'cylinders.read' },
+      { label: 'Monitor records', route: '/dashboard/device-records', icon: IconActivity, permission: 'devices.read' }
     ]
   },
   {

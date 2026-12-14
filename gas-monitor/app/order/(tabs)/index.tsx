@@ -1,3 +1,4 @@
+import { track } from '@/lib/analytics';
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
@@ -18,7 +19,8 @@ import {
 } from '@/lib/marketplaceFilters';
 import { locationLabel, useUserLocation } from '@/lib/location';
 import { StatePicker } from '@/components/state-picker';
-import { ordersApi, marketplaceApi, monitorApi, savedApi, type MarketplaceListing, type OrderQuote, type PaymentProviderOption, type ReorderSuggestion, type AccessoryCategory } from '@/lib/api';
+import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/fare-choice';
+import { deliveryTo, fareNote, ordersApi, marketplaceApi, monitorApi, savedApi, type MarketplaceListing, type OrderQuote, type PaymentProviderOption, type ReorderSuggestion, type AccessoryCategory } from '@/lib/api';
 import { useAddresses } from '@/hooks/use-addresses';
 import { UseMyLocationButton } from '@/components/use-my-location';
 import { quoteByAmount, quoteByKg, MIN_LOOSE_KG, MAX_LOOSE_KG } from '@/lib/looseOrder';
@@ -384,6 +386,9 @@ export default function SuppliersScreen() {
   const [promoCode, setPromoCode] = useState('');
   const [useFree, setUseFree] = useState(false);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
+  // Open bidding (only while switched on): the fare offered to riders, or "riders name their price".
+  const [fareChoice, setFareChoice] = useState<FareChoiceValue>(DEFAULT_FARE_CHOICE);
+  const fareRange = quote?.delivery?.bidding ? quote.delivery : null;
 
   // Payment gateways the backend has enabled. The picker only shows when there is a choice;
   // if the list cannot be loaded the server default is used.
@@ -408,6 +413,7 @@ export default function SuppliersScreen() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [newAddrLabel, setNewAddrLabel] = useState('');
   const [newAddrFull, setNewAddrFull] = useState('');
+  const [newAddrAt, setNewAddrAt] = useState<{ lat: number; lng: number } | null>(null);
 
   const selectedAddress = savedAddresses.find((a) => a.id === selectedAddressId) ?? null;
 
@@ -422,6 +428,17 @@ export default function SuppliersScreen() {
   // Nearest first by default; suppliers without a known location keep the server's order, at the end.
   const byPill = suppliersWithDist.filter((sup) => activeFilter === 'all' || sup.types.includes(activeFilter as GasType));
   const filtered = applyFilters(byPill, { ...marketFilters, q: search }, sortKey);
+  // A search counts once typing stops (data framework §10.1): the term, filters, results.
+  const resultCount = filtered.length;
+  useEffect(() => {
+    const q = search.trim().toLowerCase();
+    if (q.length < 2) return;
+    const t = setTimeout(() => {
+      track(activeFilter === 'accessory' ? 'accessory_searched' : 'gas_searched', { q: q.slice(0, 60), results: resultCount, pill: activeFilter, sort: sortKey });
+    }, 1500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
   const countFor = (f: MarketFilters) => applyFilters(byPill, { ...f, q: search }, sortKey).length;
   const brands = brandsIn(suppliersWithDist);
   const chips = chipsFor(marketFilters);
@@ -436,6 +453,7 @@ export default function SuppliersScreen() {
       image: supplier.imageUrl,
       priceLabel: supplier.accessory ? fmtPrice(supplier.accessory.price) : `${fmtPrice(supplier.pricePerKg)} / kg`,
     }).then(() => loadRecentlyViewed().then(setRecent));
+    track(supplier.accessory ? 'accessory_viewed' : 'supplier_viewed', { listingId: supplier.id });
     setSelectedSupplier(supplier);
     setScreen('order');
     setActiveTab('new');
@@ -524,7 +542,8 @@ export default function SuppliersScreen() {
   async function addAddress() {
     if (!newAddrLabel.trim() || !newAddrFull.trim()) return;
     try {
-      const created = await saveAddress(newAddrLabel.trim(), newAddrFull.trim());
+      const created = await saveAddress(newAddrLabel.trim(), newAddrFull.trim(), newAddrAt);
+      setNewAddrAt(null);
       setSelectedAddressId(created.id);
       setNewAddrLabel('');
       setNewAddrFull('');
@@ -591,9 +610,10 @@ export default function SuppliersScreen() {
       };
       const result = await ordersApi.initialize({
         ...itemPayload(),
-        deliveryAddress: selectedAddress.fullAddress,
+        ...deliveryTo(selectedAddress),
         ...paymentProvider,
         ...offers,
+        ...fareFields(fareRange, fareChoice),
       });
       router.push({
         pathname: '/order/payment',
@@ -634,14 +654,15 @@ export default function SuppliersScreen() {
   // Re-quote when the order or the offers change (debounced). A failed quote just
   // falls back to the local estimate; the server checks everything again at payment.
   const quoteKey = selectedSupplier && looseReady
-    ? JSON.stringify([selectedSupplier.id, mode, cylinder.size, quantity, loose.kg, loose.gasCost, promoCode, useFree])
+    ? JSON.stringify([selectedSupplier.id, mode, cylinder.size, quantity, loose.kg, loose.gasCost, promoCode, useFree, selectedAddress?.id ?? null, fareChoice, !!fareRange])
     : '';
   useEffect(() => {
     if (!quoteKey) { setQuote(null); return; }
     let cancelled = false;
     const t = setTimeout(() => {
       ordersApi
-        .quote({ ...itemPayload(), ...(promoCode ? { promoCode } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
+        // The delivery fare depends on where it goes (backend lib/deliveryPricing.ts).
+        .quote({ ...itemPayload(), ...(selectedAddress ? deliveryTo(selectedAddress) : {}), ...fareFields(fareRange, fareChoice), ...(promoCode ? { promoCode } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
         .then((q) => { if (!cancelled) setQuote(q); })
         .catch(() => { if (!cancelled) setQuote(null); });
     }, 400);
@@ -1057,6 +1078,10 @@ export default function SuppliersScreen() {
             </TouchableOpacity>
           </View>
 
+          {fareRange && (
+            <FareChoice key={`${fareRange.minFare}-${fareRange.maxFare}`} quote={fareRange} value={fareChoice} onChange={setFareChoice} />
+          )}
+
           <View style={[s.card, cardShadow]}>
             <Text style={s.cardTitle}>Order Summary</Text>
             <View style={s.summaryRow}>
@@ -1070,7 +1095,7 @@ export default function SuppliersScreen() {
               <Text style={s.summaryValue}>{fmtPrice(gasCost)}</Text>
             </View>
             <View style={s.summaryRow}>
-              <Text style={s.summaryLabel}>Delivery fee</Text>
+              <Text style={s.summaryLabel}>Delivery fee{fareNote(quote?.delivery) ? ` · ${fareNote(quote?.delivery)}` : ''}</Text>
               <Text style={[s.summaryValue, quote?.freeDelivery && { textDecorationLine: 'line-through', color: C.muted }]}>
                 {fmtPrice(quote?.deliveryFee ?? DELIVERY_FEE)}
               </Text>
@@ -1275,7 +1300,7 @@ export default function SuppliersScreen() {
                 <TextInput
                   style={[s.addrInput, s.addrInputMulti]}
                   value={newAddrFull}
-                  onChangeText={setNewAddrFull}
+                  onChangeText={(t) => { setNewAddrFull(t); if (!t.trim()) setNewAddrAt(null); }}
                   placeholder="Street, area, city"
                   placeholderTextColor={C.muted + '99'}
                   multiline
@@ -1283,8 +1308,9 @@ export default function SuppliersScreen() {
                   textAlignVertical="top"
                 />
                 <UseMyLocationButton
-                  onAddress={(address) => {
+                  onAddress={(address, at) => {
                     setNewAddrFull(address);
+                    setNewAddrAt(at);
                     if (!newAddrLabel.trim()) setNewAddrLabel('Current location');
                   }}
                 />

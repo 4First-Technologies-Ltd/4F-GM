@@ -15,6 +15,7 @@ import {
   publicServiceSelect,
   publicServiceWhere,
   toPublicService,
+  withNearestBranch,
   verifyServicePayment
 } from '../lib/services';
 
@@ -59,8 +60,10 @@ router.get(
       take: 300
     });
     const ratings = await vendorRatings(rows.map((r) => r.vendor.id));
-    // Nearest first from the branch (else the business) when the customer shares a position.
-    const sorted = orderByProximity(rows, parseViewer(req.query as Record<string, unknown>));
+    // Nearest first from the service's nearest open branch (else the business) when the customer shares a position.
+    const viewer = parseViewer(req.query as Record<string, unknown>);
+    const at = viewer.lat !== undefined && viewer.lng !== undefined ? { lat: viewer.lat, lng: viewer.lng } : null;
+    const sorted = orderByProximity(rows.map((r) => withNearestBranch(r, at)), viewer);
     return res.json({
       categories: SERVICE_CATEGORIES.map((c) => ({ id: c, label: SERVICE_CATEGORY_LABEL[c] })),
       services: sorted.map(({ distanceKm, ...row }) => ({ ...toPublicService(row), distanceKm, rating: ratings.get(row.vendor.id) ?? { average: 0, count: 0 } }))
@@ -148,7 +151,7 @@ router.get(
     const s = await prisma.serviceListing.findFirst({ where: { id: req.params.id, ...publicServiceWhere() }, select: publicServiceSelect });
     if (!s) return res.status(404).json({ error: 'Service not found' });
     const ratings = await vendorRatings([s.vendor.id]);
-    return res.json({ service: { ...toPublicService(s), rating: ratings.get(s.vendor.id) ?? { average: 0, count: 0 } } });
+    return res.json({ service: { ...toPublicService(withNearestBranch(s)), rating: ratings.get(s.vendor.id) ?? { average: 0, count: 0 } } });
   })
 );
 

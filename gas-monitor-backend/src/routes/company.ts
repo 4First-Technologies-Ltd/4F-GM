@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/requireAuth';
 import { asyncHandler } from '../lib/asyncHandler';
 import { fleetInviteExpiry, MAX_FLEET_SIZE, removeFromFleet } from '../lib/fleet';
+import { sendFleetInviteEmail } from '../lib/email';
 
 /**
  * Logistics-company API at /api/company. A company owns a fleet of riders:
@@ -183,7 +184,16 @@ router.post(
       update: { status: 'INVITED', userId: null, expiresAt: fleetInviteExpiry() },
       select: { id: true, email: true, status: true, expiresAt: true }
     });
-    return res.status(201).json({ invite });
+
+    // Sent to any address, registered or not, so the response never reveals
+    // whether the email already has an account.
+    const company = await prisma.logisticsCompany.findUnique({ where: { id: companyId }, select: { companyName: true } });
+    const emailSent = await sendFleetInviteEmail({
+      to: email,
+      companyName: company?.companyName ?? 'A logistics company',
+      expiresAt: invite.expiresAt
+    });
+    return res.status(201).json({ invite, emailSent });
   })
 );
 

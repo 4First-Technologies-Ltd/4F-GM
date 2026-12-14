@@ -9,6 +9,9 @@ import type { Server } from 'http';
 const db = vi.hoisted(() => {
   const m: any = {
     vendorProfile: { findUnique: vi.fn() },
+    // The access check (lib/vendorAccess.ts) reads the caller and any staff places they hold.
+    user: { findUnique: vi.fn() },
+    vendorStaff: { updateMany: vi.fn(), findMany: vi.fn() },
     branch: {
       findMany: vi.fn(),
       findFirst: vi.fn(),
@@ -18,7 +21,9 @@ const db = vi.hoisted(() => {
       update: vi.fn(),
       updateMany: vi.fn()
     },
-    order: { count: vi.fn() }
+    order: { count: vi.fn() },
+    gasListing: { count: vi.fn() },
+    serviceListing: { findMany: vi.fn() }
   };
   m.$transaction = vi.fn(async (arg: any) => (typeof arg === 'function' ? arg(m) : Promise.all(arg)));
   return m;
@@ -58,9 +63,22 @@ const call = (path: string, method = 'GET', body?: unknown) =>
     body: body === undefined ? undefined : JSON.stringify(body)
   });
 
+const owner = (hasProfile: boolean) => ({
+  id: 'user-1',
+  email: 'v@example.com',
+  emailVerified: true,
+  isSuspended: false,
+  lastActiveRole: 'VENDOR',
+  activeVendorStaffId: null,
+  vendorProfile: hasProfile ? { id: 'v1', businessName: 'Acme' } : null
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   db.vendorProfile.findUnique.mockResolvedValue(vendor);
+  db.user.findUnique.mockResolvedValue(owner(true));
+  db.vendorStaff.updateMany.mockResolvedValue({ count: 0 });
+  db.vendorStaff.findMany.mockResolvedValue([]);
 });
 
 describe('POST /branches', () => {
@@ -128,6 +146,7 @@ describe('ownership', () => {
 
   it('404s for a user with no vendor profile', async () => {
     db.vendorProfile.findUnique.mockResolvedValue(null);
+    db.user.findUnique.mockResolvedValue(owner(false));
     expect((await call('')).status).toBe(404);
   });
 });
@@ -159,6 +178,54 @@ describe('deactivate', () => {
     const res = await call('/b2/deactivate', 'POST');
     expect(res.status).toBe(200);
     expect(db.branch.update).toHaveBeenCalledWith({ where: { id: 'b2' }, data: { isActive: false } });
+  });
+});
+
+describe('close-check', () => {
+  const branch = { id: 'b2', vendorId: 'v1', name: 'Lekki', isMain: false, isActive: true };
+  const at = (...ids: [string, boolean][]) => ({ branches: ids.map(([branchId, isActive]) => ({ branchId, branch: { isActive } })) });
+
+  it('counts what closing would hide and who is left with no open branch, changing nothing', async () => {
+    db.branch.findFirst.mockResolvedValue(branch);
+    db.order.count.mockResolvedValue(0);
+    db.gasListing.count.mockResolvedValueOnce(4).mockResolvedValueOnce(3);
+    // Only here; here + a closed branch (also stranded); here + an open branch.
+    db.serviceListing.findMany.mockResolvedValue([at(['b2', true]), at(['b2', true], ['b3', false]), at(['b2', true], ['b1', true])]);
+    db.vendorStaff.findMany.mockResolvedValue([at(['b2', true]), at(['b2', true], ['b1', true])]);
+    const res = await call('/b2/close-check');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      branch: { id: 'b2', name: 'Lekki' },
+      canClose: true,
+      reason: null,
+      openOrders: 0,
+      listings: 4,
+      inStockListings: 3,
+      servicesOnlyHere: 2,
+      servicesAlsoElsewhere: 1,
+      staffOnlyHere: 1,
+      staffAlsoElsewhere: 1
+    });
+    // Every-branch staff keep working elsewhere, so only chosen-branch staff are counted.
+    expect(db.vendorStaff.findMany.mock.calls.at(-1)[0].where).toMatchObject({ vendorId: 'v1', allBranches: false });
+    expect(db.branch.update).not.toHaveBeenCalled();
+  });
+
+  it('says why it cannot close: open orders, main branch', async () => {
+    db.branch.findFirst.mockResolvedValue(branch);
+    db.order.count.mockResolvedValue(2);
+    db.gasListing.count.mockResolvedValue(0);
+    db.serviceListing.findMany.mockResolvedValue([]);
+    let body = await (await call('/b2/close-check')).json();
+    expect(body).toMatchObject({ canClose: false, reason: { code: 'OPEN_ORDERS' }, openOrders: 2 });
+    db.branch.findFirst.mockResolvedValue({ ...branch, isMain: true });
+    body = await (await call('/b2/close-check')).json();
+    expect(body.reason.code).toBe('IS_MAIN');
+  });
+
+  it('404s for another business\'s branch', async () => {
+    db.branch.findFirst.mockResolvedValue(null);
+    expect((await call('/other/close-check')).status).toBe(404);
   });
 });
 

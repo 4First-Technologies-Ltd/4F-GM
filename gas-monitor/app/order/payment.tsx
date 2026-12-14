@@ -7,7 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { ordersApi } from '@/lib/api';
+import { fareApi, ordersApi } from '@/lib/api';
 import { clearCart } from '@/lib/cart';
 import { servicesApi } from '@/lib/services';
 
@@ -46,7 +46,8 @@ export default function PaymentScreen() {
     supplierName: string;
     /** "1" when this order is the cart's: the cart is emptied once it is paid. */
     cart?: string;
-    /** "service" for a service call-out fee: `orderId` is then the booking id (lib/services.ts). */
+    /** "service" for a service call-out fee: `orderId` is then the booking id (lib/services.ts).
+     *  "topup" for the rest of an agreed delivery fare (lib/deliveryNegotiation.ts): back to the order after. */
     kind?: string;
   }>();
 
@@ -64,6 +65,13 @@ export default function PaymentScreen() {
         const v = await servicesApi.verify(reference);
         if (v.state === 'failed') throw new Error('The payment did not go through. You have not been charged for it.');
         router.replace({ pathname: '/order/service-request/[id]', params: { id: orderId } } as never);
+        return;
+      }
+      if (kind === 'topup') {
+        const v = await fareApi.verifyTopUp(orderId, reference);
+        if (v.state === 'failed') throw new Error('The payment did not go through. You have not been charged for it.');
+        // Paid, or still being confirmed: the order screen shows which and keeps checking.
+        router.back();
         return;
       }
       const verified = await ordersApi.verify(reference);

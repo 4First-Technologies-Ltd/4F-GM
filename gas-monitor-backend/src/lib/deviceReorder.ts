@@ -1,4 +1,5 @@
-import { kgOf, DELIVERY_FEE } from './pricing';
+import { DELIVERY_FEE } from './pricing';
+import { kgFromSize, splitSizes } from './cylinderSizes';
 
 /** A marketplace listing, reduced to what the reorder suggestion needs. */
 export interface ReorderListing {
@@ -29,8 +30,8 @@ const MAX_OPTIONS = 5;
 
 /** The listing's own label for a cylinder of `sizeKg`, or null if it does not sell that size. */
 export function sizeLabelFor(listing: Pick<ReorderListing, 'cylinderSizes' | 'otherSizes'>, sizeKg: number): string | null {
-  const labels = [...listing.cylinderSizes, ...(listing.otherSizes ?? '').split(',').map((s) => s.trim())];
-  return labels.find((l) => kgOf(l) === sizeKg) ?? null;
+  // The listing's tidied sizes (lib/cylinderSizes.ts), matched by weight.
+  return splitSizes(listing.cylinderSizes, listing.otherSizes).sizes.find((l) => kgFromSize(l) === sizeKg) ?? null;
 }
 
 /**

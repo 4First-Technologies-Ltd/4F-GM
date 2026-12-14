@@ -37,6 +37,8 @@ export interface SignInOptions {
   consent?: SignupConsentInput;
   ipAddress?: string | null;
   userAgent?: string | null;
+  /** How a new account came to us (lib/customerProfile.ts), written only on creation. */
+  origin?: { signupChannel: string | null; signupSource: string | null; signupCampaign: string | null };
 }
 
 const randomHash = () => bcrypt.hash(randomBytes(32).toString('hex'), 10);
@@ -158,7 +160,8 @@ export async function signInWithIdentity(
       passwordSet: false,
       role: 'CONSUMER',
       emailVerified: true,
-      ...signupConsent(opts.consent ?? {}, `${identity.provider}_sign_in`)
+      ...signupConsent(opts.consent ?? {}, `${identity.provider}_sign_in`),
+      ...(opts.origin ?? {})
     }
   });
   await recordTerms(user.id, opts);

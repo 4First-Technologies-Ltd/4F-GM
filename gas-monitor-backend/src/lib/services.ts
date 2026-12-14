@@ -5,7 +5,8 @@ import type { Prisma, ServiceCategory, ServiceRequestStatus } from '@prisma/clie
 import { prisma } from './prisma';
 import { liveVendorWhere } from './billing';
 import { getOrCreateSettings } from './settings';
-import { newDeliveryPin } from './dispatch';
+import { haversineKm, newDeliveryPin } from './dispatch';
+import { geocodeAddress } from './geocode';
 import { createTicket } from './tickets';
 import { sendExpoPush } from './expoPush';
 import { getGateway, GatewayError, resolveGateway } from './gateways';
@@ -53,7 +54,10 @@ export class ServiceError extends Error {
 // ── Listings ───────────────────────────────────────────────────────────────────
 
 export const serviceSchema = z.object({
+  /** Older clients: one branch (null = the whole business). */
   branchId: z.string().uuid().nullable().optional(),
+  /** The branches it is offered from; empty = the whole business. Wins over branchId. */
+  branchIds: z.array(z.string().uuid()).max(50).optional(),
   category: z.enum(SERVICE_CATEGORIES, { error: 'Choose what kind of service this is' }),
   title: z.string().trim().min(3, 'Give the service a name').max(100),
   description: z.string().trim().max(2000).optional(),
@@ -71,8 +75,32 @@ export function publicServiceWhere(now = new Date()): Prisma.ServiceListingWhere
   return {
     isActive: true,
     vendor: liveVendorWhere(now),
-    OR: [{ branchId: null }, { branch: { isActive: true, suspendedAt: null } }]
+    // The whole business (no branches), or at least one of its branches open and not suspended.
+    OR: [{ branches: { none: {} } }, { branches: { some: { branch: { isActive: true, suspendedAt: null } } } }]
   };
+}
+
+const BRANCH_FIELDS = { id: true, name: true, isMain: true, address: true, city: true, state: true, lat: true, lng: true, isActive: true, suspendedAt: true } as const;
+type ServiceBranch = { id: string; name: string; isMain: boolean; address: string; city: string | null; state: string | null; lat: number | null; lng: number | null; isActive: boolean; suspendedAt: Date | null };
+
+/** The service's open branches (none = the whole business). */
+export const liveBranches = (links: { branch: ServiceBranch }[]) => links.map((l) => l.branch).filter((b) => b.isActive && !b.suspendedAt);
+
+/** The branch nearest a point; without a point (or positions), the first. Null when there are none. */
+export function nearestBranch<B extends { lat: number | null; lng: number | null }>(branches: B[], at?: { lat: number; lng: number } | null): B | null {
+  if (branches.length === 0) return null;
+  if (!at) return branches[0];
+  let best: B | null = null;
+  let bestKm = Infinity;
+  for (const b of branches) {
+    if (b.lat == null || b.lng == null) continue;
+    const km = haversineKm(at, { lat: b.lat, lng: b.lng });
+    if (km < bestKm) {
+      bestKm = km;
+      best = b;
+    }
+  }
+  return best ?? branches[0];
 }
 
 export const publicServiceSelect = {
@@ -87,14 +115,26 @@ export const publicServiceSelect = {
   imageKey: true,
   featuredUntil: true,
   createdAt: true,
-  branch: { select: { id: true, name: true, isMain: true, address: true, city: true, state: true, lat: true, lng: true } },
+  branches: { select: { branch: { select: BRANCH_FIELDS } } },
   vendor: { select: { id: true, businessName: true, businessAddress: true, city: true, state: true, lat: true, lng: true, logoUrl: true, rcNumber: true, ...featuredVendorSelect } }
 } satisfies Prisma.ServiceListingSelect;
 
 type PublicServiceRow = Prisma.ServiceListingGetPayload<{ select: typeof publicServiceSelect }>;
 
+/**
+ * The row as the public sees it, with `branch` = the open branch nearest the viewer (else the
+ * first; null = the whole business), which is what older clients and the distance sort read.
+ */
+export function withNearestBranch(row: PublicServiceRow, at?: { lat: number; lng: number } | null) {
+  const open = liveBranches(row.branches);
+  const near = nearestBranch(open, at);
+  const pub = (b: ServiceBranch) => ({ id: b.id, name: b.name, isMain: b.isMain, address: b.address, city: b.city, state: b.state, lat: b.lat, lng: b.lng });
+  return { ...row, branch: near ? pub(near) : null, branches: open.map(pub) };
+}
+
 /** Keys become URLs; the RC number becomes a verified flag and never leaves the server. */
-export function toPublicService({ imageKey, vendor, featuredUntil, ...s }: PublicServiceRow, now = new Date()) {
+export function toPublicService(row: ReturnType<typeof withNearestBranch>, now = new Date()) {
+  const { imageKey, vendor, featuredUntil, ...s } = row;
   const { rcNumber, logoUrl, ...v } = vendor;
   return {
     ...s,
@@ -129,7 +169,14 @@ export function splitCallout(fee: number, commissionPercent: number) {
 export async function bookService(customerId: string, serviceId: string, input: z.infer<typeof bookingSchema>) {
   const service = await prisma.serviceListing.findFirst({
     where: { id: serviceId, ...publicServiceWhere() },
-    select: { id: true, title: true, calloutFee: true, vendorId: true, vendor: { select: { businessName: true, userId: true } } }
+    select: {
+      id: true,
+      title: true,
+      calloutFee: true,
+      vendorId: true,
+      vendor: { select: { businessName: true, userId: true } },
+      branches: { select: { branch: { select: BRANCH_FIELDS } } }
+    }
   });
   if (!service) throw new ServiceError('This service is not available right now', 404, 'NOT_FOUND');
   const customer = await prisma.user.findUnique({ where: { id: customerId }, select: { email: true, name: true, phone: true } });
@@ -138,11 +185,18 @@ export async function bookService(customerId: string, serviceId: string, input: 
   const gateway = resolveGateway(input.paymentProvider);
   if (!gateway) throw new ServiceError('That payment method is not available', 400, 'GATEWAY');
 
+  // The branch that serves the visit: the service's open branch nearest the address (located by
+  // the geocoder when there are several to choose from), else the first. None = the whole business.
+  const open = liveBranches(service.branches);
+  const at = open.length > 1 ? await geocodeAddress(input.address) : null;
+  const servingBranch = nearestBranch(open, at);
+
   const settings = await getOrCreateSettings();
   const request = await prisma.serviceRequest.create({
     data: {
       serviceId: service.id,
       vendorId: service.vendorId,
+      branchId: servingBranch?.id ?? null,
       customerId,
       address: input.address,
       preferredTime: input.preferredTime,

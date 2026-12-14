@@ -71,6 +71,8 @@ export default function NotificationsScreen() {
     // Back in stock / price drop: that supplier's order form. Subscription notices: Billing.
     else if (n.kind === 'LISTING' && n.refId) router.push({ pathname: '/order' as never, params: { listingId: n.refId } });
     else if (n.kind === 'BILLING') router.push('/(vendor)/billing' as never);
+    // A reply from 4FG support on one of the business's tickets.
+    else if (n.kind === 'SUPPORT') router.push((n.refId ? `/support/${n.refId}` : '/(vendor)/support') as never);
     // Service bookings: the customer's booking, or the provider's queue.
     else if (n.kind === 'SERVICE') {
       const user = await getSavedUser<ApiUser>();
@@ -141,7 +143,7 @@ export default function NotificationsScreen() {
                 <Text style={s.time}>{when(item.createdAt)}</Text>
               </View>
               <Text style={s.body}>{item.body}</Text>
-              {item.kind ? <Text style={[s.body, { color: '#2D7450', fontWeight: '600', marginTop: 6 }]}>{item.kind === 'REFILL' ? 'Order a refill ›' : item.kind === 'ORDER' ? 'View order ›' : item.kind === 'LISTING' ? 'View item ›' : item.kind === 'BILLING' ? 'Open billing ›' : item.kind === 'SERVICE' ? 'View booking ›' : 'View monitor ›'}</Text> : null}
+              {item.kind ? <Text style={[s.body, { color: '#2D7450', fontWeight: '600', marginTop: 6 }]}>{item.kind === 'REFILL' ? 'Order a refill ›' : item.kind === 'ORDER' ? 'View order ›' : item.kind === 'LISTING' ? 'View item ›' : item.kind === 'BILLING' ? 'Open billing ›' : item.kind === 'SERVICE' ? 'View booking ›' : item.kind === 'SUPPORT' ? 'Read the reply ›' : 'View monitor ›'}</Text> : null}
             </TouchableOpacity>
           )}
         />

@@ -40,6 +40,10 @@ export interface BranchStaffBrief {
   status: 'INVITED' | 'ACTIVE' | 'REVOKED';
   expiresAt: string;
   user?: { name: string } | null;
+  /** The role they hold in the business (vendor staff roles). */
+  roleName?: string;
+  /** True = works on every branch. */
+  allBranches?: boolean;
 }
 
 export interface BranchStaffRow {
@@ -51,16 +55,23 @@ export interface BranchStaffRow {
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
+  revokedAt: string | null;
   user: { id: string; name: string; isSuspended: boolean; emailVerified: boolean } | null;
-  branch: {
+  vendor: { id: string; businessName: string };
+  /** The business's role this person holds, with its permission keys. */
+  role: { id: string; name: string; permissions: string[] };
+  /** True = every branch, including ones opened later. */
+  allBranches: boolean;
+  branches: {
     id: string;
     name: string;
     city: string | null;
     state: string | null;
     isActive: boolean;
     suspendedAt: string | null;
-    vendor: { id: string; businessName: string };
-  };
+  }[];
+  /** "All branches" or the branch names. */
+  scope: string;
 }
 
 export interface VendorRow {
@@ -142,6 +153,12 @@ export interface OrderRow {
   paystackStatus: string | null;
   /** When the order last started waiting in the rider job pool. */
   poolEnteredAt?: string | null;
+  /** Open bidding (backend lib/deliveryNegotiation.ts). FIXED/null = not negotiated. */
+  fareMode?: 'FIXED' | 'OFFER' | 'OPEN' | null;
+  fareStatus?: 'NEGOTIATING' | 'AWAITING_TOPUP' | 'LOCKED' | 'EXPIRED' | null;
+  paidFare?: number | null;
+  agreedFare?: number | null;
+  deliveryFee?: number;
   createdAt: string;
   consumer: { id: string; name: string; email: string };
   vendor: { id: string; businessName: string } | null;
@@ -233,6 +250,20 @@ export interface UserRow {
 
 /** `GET /api/admin/users/:id` — everything we hold on one account. */
 export interface UserDetail {
+  /** Data framework §4 (as the customer told us; optional). */
+  customerCategory?: string | null;
+  state?: string | null;
+  lga?: string | null;
+  city?: string | null;
+  area?: string | null;
+  signupChannel?: string | null;
+  signupSource?: string | null;
+  signupCampaign?: string | null;
+  household?: {
+    householdSize: number | null; cylinderCount: number | null; cylinderSizesKg: number[]; applianceCount: number | null;
+    primaryFuel: string | null; secondaryFuel: string | null; purchaseFrequency: string | null; typicalRefillKg: number | null;
+    monthlySpendNaira: number | null; preferredDelivery: string | null; updatedAt: string;
+  } | null;
   id: string;
   name: string;
   email: string;
@@ -420,6 +451,21 @@ export interface PlatformSettings {
   subscriptionGraceDays: number;
   /** Platform's cut of a service call-out fee, percent. */
   serviceCalloutCommissionPercent: number;
+  /** Delivery fares (backend lib/deliveryPricing.ts): the default rule; zones override base, per-km and minimum. */
+  deliveryBaseFare: number;
+  deliveryPerKmFare: number;
+  deliveryMinFare: number;
+  deliveryFallbackFare: number;
+  deliveryRoadFactor: number;
+  deliveryRecommendedUpliftPercent: number;
+  deliveryMaxFareMultiplier: number;
+  deliveryRoundTo: number;
+  deliveryMaxDistanceKm: number;
+  deliveryBiddingEnabled: boolean;
+  deliveryOfferTtlSec: number;
+  deliveryNegotiationWindowMin: number;
+  deliveryMaxCounterRounds: number;
+  deliveryTopUpWindowSec: number;
   updatedAt: string;
 }
 
@@ -549,7 +595,7 @@ export interface BankOption {
 
 export type TicketStatus = 'OPEN' | 'PENDING' | 'RESOLVED' | 'CLOSED';
 export type TicketPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
-export type TicketCategory = 'ORDER' | 'PAYMENT' | 'DELIVERY' | 'ACCOUNT' | 'VENDOR' | 'DEVICE' | 'OTHER';
+export type TicketCategory = 'ORDER' | 'PAYMENT' | 'DELIVERY' | 'ACCOUNT' | 'VENDOR' | 'DEVICE' | 'MEASUREMENT' | 'ACCESSORY' | 'SERVICE' | 'SAFETY' | 'OTHER';
 
 export interface TicketRow {
   id: string;
@@ -558,8 +604,12 @@ export interface TicketRow {
   category: TicketCategory;
   priority: TicketPriority;
   status: TicketStatus;
-  channel: 'WEB_FORM' | 'EMAIL' | 'ADMIN';
+  channel: 'WEB_FORM' | 'EMAIL' | 'ADMIN' | 'BUSINESS';
   requesterName: string;
+  /** Business support inbox: the business it is from, and "Owner" or the staff role of whoever opened it. */
+  vendorId?: string | null;
+  vendor?: { id: string; businessName: string; phone?: string } | null;
+  openedByRole?: string | null;
   requesterEmail: string;
   requesterId: string | null;
   orderId: string | null;

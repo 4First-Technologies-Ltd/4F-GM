@@ -1,3 +1,4 @@
+import { OriginCapture } from '@/components/site/OriginCapture';
 import type { Metadata } from "next";
 import { Fira_Sans, Fira_Code } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
@@ -38,6 +39,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-dvh bg-background text-foreground antialiased">
+        <OriginCapture />
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

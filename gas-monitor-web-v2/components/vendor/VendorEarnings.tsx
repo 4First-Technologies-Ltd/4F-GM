@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { AlertCircle, Wallet } from 'lucide-react';
 import { vendorApi, VendorEarningsResponse } from '@/lib/api';
 import { formatNaira } from '@/lib/format';
+import { useVendorAccess } from '@/lib/vendor-access';
 
 const STATUS: Record<string, { text: string; className: string }> = {
   SETTLED: { text: 'Paid at checkout', className: 'bg-green-100/50 text-green-700' },
@@ -15,6 +16,8 @@ const STATUS: Record<string, { text: string; className: string }> = {
 
 /** Vendor earnings: what each delivered order paid after commission, and how it reaches the vendor's bank. */
 export function VendorEarnings() {
+  // Staff see the money, never the bank account (the server leaves it out for them).
+  const { isOwner, access } = useVendorAccess();
   const [data, setData] = useState<VendorEarningsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,7 +37,10 @@ export function VendorEarnings() {
         </p>
       </div>
 
-      {data && !data.payoutAccount && (
+      {!isOwner && access && !access.allBranches && (
+        <p className="text-sm text-muted-foreground">Showing your branches only: {access.branches.map((b) => b.name).join(', ')}.</p>
+      )}
+      {data && !data.payoutAccount && isOwner && (
         <div className="p-4 rounded-lg bg-amber-100/50 border border-amber-300/50 text-sm text-amber-800">
           You have not added a payout account yet, so we cannot pay you.{' '}
           <Link href="/dashboard/profile" className="font-semibold underline">

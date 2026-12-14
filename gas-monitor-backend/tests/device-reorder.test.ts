@@ -9,7 +9,7 @@ const listing = (over: Partial<ReorderListing> = {}): ReorderListing => ({
 describe('size matching', () => {
   it('finds the listing\'s own label for the device\'s cylinder', () => {
     expect(sizeLabelFor(listing(), 12.5)).toBe('12.5 kg');
-    expect(sizeLabelFor(listing({ cylinderSizes: ['12.5kg'] }), 12.5)).toBe('12.5kg');
+    expect(sizeLabelFor(listing({ cylinderSizes: ['12.5kg'] }), 12.5)).toBe('12.5 kg'); // tidied: one spelling for every size (lib/cylinderSizes.ts)
   });
   it('also reads the vendor\'s free-text extra sizes', () => {
     expect(sizeLabelFor(listing({ cylinderSizes: [], otherSizes: '3 kg, 25 kg' }), 25)).toBe('25 kg');

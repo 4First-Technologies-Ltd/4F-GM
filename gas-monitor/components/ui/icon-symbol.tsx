@@ -47,6 +47,7 @@ const MAPPING = {
   'cart.fill': 'shopping-cart',
   'shippingbox.fill': 'local-shipping',
   'mappin': 'location-on',
+  'map': 'map',
   'tag.fill': 'local-offer',
   'storefront.fill': 'storefront',
   'line.3.horizontal': 'menu',

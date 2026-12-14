@@ -10,7 +10,7 @@ const db = vi.hoisted(() => ({
   vendorProfile: { findUnique: vi.fn() },
   riderProfile: { findUnique: vi.fn() },
   logisticsCompany: { findUnique: vi.fn() },
-  branchStaff: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) }
+  vendorStaff: { findMany: vi.fn().mockResolvedValue([]), count: vi.fn().mockResolvedValue(0) }
 }));
 const storage = vi.hoisted(() => ({
   imageExists: vi.fn(),

@@ -1,16 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/lib/auth-context';
 import { ordersApi, Order } from '@/lib/api';
 import { STATUS_LABEL, customerStatusLabel, formatNaira, isOpenOrder } from '@/lib/format';
 import { AlertCircle } from 'lucide-react';
 import { VendorOrders } from '@/components/vendor/VendorOrders';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { NoAccess } from '@/components/staff/NoAccess';
 import { RateOrderButton, RatingStars } from '@/components/orders/RateOrder';
 import { OrderChat, RiderTracking } from '@/components/orders/OrderChat';
 import { orderLabel } from '@/lib/order-label';
 import { BuyAgainButton, RateProductsButton } from '@/components/orders/OrderAgain';
+import { FareNegotiation, isNegotiating } from '@/components/orders/FareNegotiation';
 
 type StatusFilter = 'ALL' | Order['status'];
 
@@ -27,6 +30,16 @@ const STATUS_BADGE_COLORS: Record<Order['status'], string> = {
 
 export default function OrdersPage() {
   const { user } = useAuth();
+  const staff = useVendorAccess();
+  if (user?.role === 'BRANCH_MANAGER') {
+    if (staff.loading) return null;
+    return staff.can('orders.view') ? <VendorOrders /> : <NoAccess what="orders" />;
+  }
+  return <OrdersForRole />;
+}
+
+function OrdersForRole() {
+  const { user } = useAuth();
   if (user?.role === 'VENDOR') return <VendorOrders />;
   return <OrdersPageContent />;
 }
@@ -36,24 +49,26 @@ function OrdersPageContent() {
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StatusFilter>('ALL');
+  // Back from paying the fare difference: /dashboard/orders?order=<id>&topup=<id>[&reference=…] (backend startTopUp).
+  const [topUpReturn, setTopUpReturn] = useState<{ orderId: string; reference: string | null } | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      setOrders(await ordersApi.list());
+      setOrdersError(null);
+    } catch (err) {
+      setOrdersError(err instanceof Error ? err.message : 'Could not load orders.');
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    ordersApi
-      .list()
-      .then((data) => {
-        if (!cancelled) setOrders(data);
-      })
-      .catch((err) => {
-        if (!cancelled) setOrdersError(err instanceof Error ? err.message : 'Could not load orders.');
-      })
-      .finally(() => {
-        if (!cancelled) setOrdersLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    reload();
+    const q = new URLSearchParams(window.location.search);
+    const orderId = q.get('order');
+    if (orderId && q.get('topup')) setTopUpReturn({ orderId, reference: q.get('reference') ?? q.get('trxref') });
+  }, [reload]);
 
   const filteredOrders = useMemo(
     () => (filter === 'ALL' ? orders : orders.filter((o) => o.status === filter)),
@@ -93,6 +108,15 @@ function OrdersPageContent() {
                 <p className="font-mono text-2xl font-bold tracking-[0.3em] text-primary" aria-label={`Delivery PIN ${o.deliveryPin}`}>
                   {o.deliveryPin}
                 </p>
+                {isNegotiating(o) && (
+                  <div className="w-full">
+                    <FareNegotiation
+                      orderId={o.id}
+                      returning={topUpReturn?.orderId === o.id ? { reference: topUpReturn.reference } : null}
+                      onSettled={reload}
+                    />
+                  </div>
+                )}
                 {o.riderId && (
                   <div className="w-full space-y-3">
                     {o.status === 'OUT_FOR_DELIVERY' && <RiderTracking orderId={o.id} />}

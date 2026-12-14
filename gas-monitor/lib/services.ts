@@ -72,10 +72,14 @@ export interface VendorService {
   areas: string[];
   radiusKm: number | null;
   isActive: boolean;
+  /** The branches it is offered from; empty = the whole business. */
+  branchIds?: string[];
 }
 
 export interface VendorServiceRequest {
   id: string;
+  /** The branch serving the visit (nearest the address); null = the business as a whole. */
+  branch?: { id: string; name: string } | null;
   status: ServiceRequestStatus;
   address: string;
   preferredTime: string;
@@ -95,6 +99,8 @@ export type ServicePayload = {
   pricingNote?: string;
   areas?: string[];
   radiusKm?: number | null;
+  /** The branches it is offered from; [] = the whole business. */
+  branchIds?: string[];
   isActive?: boolean;
 };
 

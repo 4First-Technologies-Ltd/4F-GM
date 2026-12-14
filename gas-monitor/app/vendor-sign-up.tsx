@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, TextInput,
-  KeyboardAvoidingView, ScrollView, Platform, ActivityIndicator, Alert,
+  KeyboardAvoidingView, ScrollView, Platform, ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -15,6 +15,7 @@ import { NetworkStatusDot } from '@/components/network-status-dot';
 import { LegalConsent } from '@/components/legal-consent';
 import { SignUpTabs } from '@/components/signup-tabs';
 import { useLegalConsent } from '@/lib/legal-consent';
+import { LocationPicker } from '@/components/location-picker';
 
 const C = {
   bg: '#FFFFFF',
@@ -143,8 +144,8 @@ export default function VendorSignUpScreen() {
   // Step 2
   const [phone, setPhone] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
+  // The shop's point on the map (components/location-picker.tsx).
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [gettingLocation, setGettingLocation] = useState(false);
 
   // Step 3
   const [rcNumber, setRcNumber] = useState('');
@@ -191,6 +192,7 @@ export default function VendorSignUpScreen() {
     }
     setBranches((b) => [...b, {
       name: draft.name.trim(), address: draft.address.trim(), phone: draft.phone.trim(),
+      ...(draft.lat != null && draft.lng != null ? { lat: draft.lat, lng: draft.lng } : {}),
     }]);
     setDraft(null);
     setDraftErr('');
@@ -204,26 +206,6 @@ export default function VendorSignUpScreen() {
     setApiErr('');
     if (step === 1 && validateStep1()) setStep(2);
     else if (step === 2 && validateStep2()) setStep(3);
-  }
-
-  async function captureLocation() {
-    setGettingLocation(true);
-    try {
-      // Loaded on demand: a static import runs when the Vendor tab opens this screen,
-      // and a missing/failing native module there crashes the whole sign-up screen.
-      const Location = await import('expo-location');
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission needed', 'Allow location access to capture your business GPS coordinates.');
-        return;
-      }
-      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-    } catch {
-      Alert.alert('Error', 'Could not retrieve location. You can skip this step.');
-    } finally {
-      setGettingLocation(false);
-    }
   }
 
   async function handleSubmit() {
@@ -346,38 +328,14 @@ export default function VendorSignUpScreen() {
                 {!!errors.businessAddress && <Text style={sf.error}>{errors.businessAddress}</Text>}
               </View>
 
-              {/* GPS location */}
+              {/* The shop on the map */}
               <View style={sf.wrap}>
-                <Text style={sf.label}>
-                  GPS Location{'  '}
-                  <Text style={{ color: C.muted, fontWeight: '400' }}>(optional)</Text>
-                </Text>
-                {coords ? (
-                  <View style={s.locationCaptured}>
-                    <IconSymbol name="location.fill" size={15} color={C.accent} />
-                    <Text style={s.locationCapturedText} numberOfLines={1}>
-                      {coords.lat.toFixed(5)}, {coords.lng.toFixed(5)}
-                    </Text>
-                    <TouchableOpacity onPress={() => setCoords(null)}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                      <IconSymbol name="xmark.circle.fill" size={18} color={C.dim} />
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  <TouchableOpacity
-                    style={[s.locationBtn, gettingLocation && { opacity: 0.7 }]}
-                    onPress={captureLocation}
-                    disabled={gettingLocation}
-                    activeOpacity={0.8}
-                  >
-                    {gettingLocation
-                      ? <ActivityIndicator size="small" color={C.accent} />
-                      : <IconSymbol name="location.fill" size={16} color={C.accent} />}
-                    <Text style={s.locationBtnText}>
-                      {gettingLocation ? 'Getting location...' : 'Capture GPS location'}
-                    </Text>
-                  </TouchableOpacity>
-                )}
+                <LocationPicker
+                  label="Your shop on the map"
+                  value={coords}
+                  onChange={setCoords}
+                  address={businessAddress}
+                />
               </View>
 
               {/* Additional branches (optional) */}
@@ -393,7 +351,7 @@ export default function VendorSignUpScreen() {
                 {branches.map((b, i) => (
                   <View key={i} style={s.locationCaptured}>
                     <IconSymbol name="mappin" size={15} color={C.accent} />
-                    <Text style={s.locationCapturedText} numberOfLines={1}>{b.name} · {b.address}</Text>
+                    <Text style={s.locationCapturedText} numberOfLines={1}>{b.name} · {b.address}{b.lat != null ? ' · pin set' : ''}</Text>
                     <TouchableOpacity onPress={() => setBranches((all) => all.filter((_, j) => j !== i))}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
                       <IconSymbol name="xmark.circle.fill" size={18} color={C.dim} />
@@ -409,6 +367,12 @@ export default function VendorSignUpScreen() {
                       onChangeText={(t) => setDraft({ ...draft, address: t })} placeholder="Street and area" />
                     <Field label="Branch phone" value={draft.phone} keyboardType="phone-pad"
                       onChangeText={(t) => setDraft({ ...draft, phone: t })} placeholder="+234 800 000 0000" />
+                    <LocationPicker
+                      label="Branch on the map"
+                      value={draft.lat != null && draft.lng != null ? { lat: draft.lat, lng: draft.lng } : null}
+                      onChange={(p) => setDraft((d) => (d ? { ...d, lat: p.lat, lng: p.lng } : d))}
+                      address={draft.address}
+                    />
                     {!!draftErr && <Text style={sf.error}>{draftErr}</Text>}
                     <View style={{ flexDirection: 'row', gap: 10 }}>
                       <TouchableOpacity style={[s.locationBtn, { flex: 1 }]} onPress={() => { setDraft(null); setDraftErr(''); }} activeOpacity={0.8}>

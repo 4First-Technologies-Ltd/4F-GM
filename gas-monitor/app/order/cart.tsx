@@ -6,7 +6,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { router } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
-import { ordersApi, type OrderQuote, type PaymentProviderOption } from '@/lib/api';
+import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/fare-choice';
+import { deliveryTo, fareNote, ordersApi, type OrderQuote, type PaymentProviderOption } from '@/lib/api';
 import { cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
 import { useAddresses } from '@/hooks/use-addresses';
 
@@ -47,6 +48,9 @@ export default function CartScreen() {
   const [useFree, setUseFree] = useState(false);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [quoteError, setQuoteError] = useState('');
+  // Open bidding (only while switched on): the fare offered to riders, or "riders name their price".
+  const [fareChoice, setFareChoice] = useState<FareChoiceValue>(DEFAULT_FARE_CHOICE);
+  const fareRange = quote?.delivery?.bidding ? quote.delivery : null;
   const [placing, setPlacing] = useState(false);
 
   useEffect(() => {
@@ -58,18 +62,20 @@ export default function CartScreen() {
   }, []);
 
   const itemsKey = cart ? JSON.stringify(cartItems(cart)) : '';
+  // The delivery fare depends on where it goes (backend lib/deliveryPricing.ts).
+  const quoteAddress = addresses.find((a) => a.id === addressId) ?? null;
   useEffect(() => {
     if (!cart) { setQuote(null); return; }
     let cancelled = false;
     const t = setTimeout(() => {
       ordersApi
-        .quote({ items: cartItems(cart), ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
+        .quote({ items: cartItems(cart), ...(quoteAddress ? deliveryTo(quoteAddress) : {}), ...fareFields(fareRange, fareChoice), ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
         .then((q) => { if (!cancelled) { setQuote(q); setQuoteError(''); } })
         .catch((e) => { if (!cancelled) { setQuote(null); setQuoteError(e instanceof Error ? e.message : 'Could not price your cart.'); } });
     }, 400);
     return () => { cancelled = true; clearTimeout(t); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemsKey, promoCode, useFree]);
+  }, [itemsKey, promoCode, useFree, addressId, addresses.length, fareChoice, !!fareRange]);
 
   const estimate = cartSubtotal(cart);
   const total = quote ? quote.totalAmount : estimate + DELIVERY_FEE;
@@ -81,7 +87,8 @@ export default function CartScreen() {
     try {
       const result = await ordersApi.initialize({
         items: cartItems(cart),
-        deliveryAddress: address.fullAddress,
+        ...deliveryTo(address),
+        ...fareFields(fareRange, fareChoice),
         ...(provider ? { paymentProvider: provider } : {}),
         ...(promoCode.trim() && !quote?.promoError ? { promoCode: promoCode.trim() } : {}),
         ...(useFree && quote?.freeDelivery ? { useFreeDelivery: true } : {}),
@@ -206,9 +213,13 @@ export default function CartScreen() {
             </View>
           )}
 
+          {fareRange && (
+            <FareChoice key={`${fareRange.minFare}-${fareRange.maxFare}`} quote={fareRange} value={fareChoice} onChange={setFareChoice} />
+          )}
+
           <View style={[s.card, cardShadow]}>
             <Row label="Items" value={naira(quote?.subtotal ?? estimate)} />
-            <Row label="Delivery" value={quote?.freeDelivery ? 'Free' : naira(quote?.deliveryFee ?? DELIVERY_FEE)} />
+            <Row label={fareNote(quote?.delivery) ? `Delivery · ${fareNote(quote?.delivery)}` : 'Delivery'} value={quote?.freeDelivery ? 'Free' : naira(quote?.deliveryFee ?? DELIVERY_FEE)} />
             {!!quote?.promoDiscount && <Row label="Promo" value={`−${naira(quote.promoDiscount)}`} accent />}
             <View style={{ height: 1, backgroundColor: C.border, marginVertical: 6 }} />
             <Row label="Total" value={naira(total)} bold />

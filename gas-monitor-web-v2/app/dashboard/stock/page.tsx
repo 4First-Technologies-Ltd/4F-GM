@@ -2,19 +2,16 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { useAuth } from '@/lib/auth-context';
-import { ManagerStock } from '@/components/manager/ManagerStock';
 
-/** Branch managers only: their branch's stock. Vendors manage stock from Listings. */
+/**
+ * Stock used to be the branch manager's page. With vendor staff roles, stock lives on
+ * Products (/dashboard/listings), which shows each person what their role allows. Old
+ * bookmarks land there.
+ */
 export default function StockPage() {
-  const { user, loading } = useAuth();
   const router = useRouter();
-  const isManager = user?.role === 'BRANCH_MANAGER';
-
   useEffect(() => {
-    if (!loading && user && !isManager) router.replace('/dashboard');
-  }, [loading, user, isManager, router]);
-
-  if (!isManager) return null;
-  return <ManagerStock />;
+    router.replace('/dashboard/listings');
+  }, [router]);
+  return null;
 }

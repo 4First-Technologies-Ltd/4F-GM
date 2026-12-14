@@ -102,11 +102,12 @@ function BranchItem({ vendorId, branch, onChanged }: { vendorId: string; branch:
         )}
         {(branch.staff ?? []).length > 0 && (
           <span className="adm-td-sub">
-            Managers:{' '}
+            Staff:{' '}
             {(branch.staff ?? [])
               .map((m) => {
                 const expired = m.status === 'INVITED' && new Date(m.expiresAt) <= new Date();
-                return `${m.user?.name ?? m.email}${m.status === 'INVITED' ? (expired ? ' (invite expired)' : ' (invited)') : ''}`;
+                const role = m.roleName ? `, ${m.roleName}` : '';
+                return `${m.user?.name ?? m.email}${role}${m.status === 'INVITED' ? (expired ? ' (invite expired)' : ' (invited)') : ''}`;
               })
               .join(', ')}
           </span>
@@ -222,6 +223,20 @@ export function UserDetailModal({
               <Field label="Email notifications">{yesNo(user.emailNotifEnabled)}</Field>
               <Field label="SMS alerts">{yesNo(user.smsAlertsEnabled)}</Field>
               <Field label="Unit preference">{humaniseEnum(user.unitPreference)}</Field>
+              <Field label="Customer type (as told)">{user.customerCategory ? humaniseEnum(user.customerCategory) : null}</Field>
+              <Field label="Location (as told)">{[user.area, user.city, user.lga, user.state].filter(Boolean).join(', ') || null}</Field>
+              <Field label="Came from">{[user.signupChannel, user.signupSource, user.signupCampaign].filter(Boolean).join(' · ') || null}</Field>
+              {user.household && (
+                <Field label="Household (as told)">
+                  {[
+                    user.household.householdSize != null && `${user.household.householdSize} people`,
+                    user.household.cylinderCount != null && `${user.household.cylinderCount} cylinders${user.household.cylinderSizesKg.length ? ` (${user.household.cylinderSizesKg.join(', ')} kg)` : ''}`,
+                    user.household.primaryFuel && `cooks with ${humaniseEnum(user.household.primaryFuel)}`,
+                    user.household.purchaseFrequency && `buys ${humaniseEnum(user.household.purchaseFrequency)}`,
+                    user.household.monthlySpendNaira != null && `about ₦${user.household.monthlySpendNaira.toLocaleString()} a month`
+                  ].filter(Boolean).join(' · ') || 'Started, nothing filled in'}
+                </Field>
+              )}
               <Field label="Marketing emails">
                 {user.marketingOptIn === undefined
                   ? null

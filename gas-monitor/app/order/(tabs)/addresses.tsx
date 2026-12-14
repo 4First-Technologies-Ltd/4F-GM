@@ -34,6 +34,8 @@ export default function MyAddressesScreen() {
   const [showModal, setShowModal] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newFull, setNewFull] = useState('');
+  // The point "Use my location" found; kept unless the address is cleared (then the server looks it up).
+  const [newAt, setNewAt] = useState<{ lat: number; lng: number } | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function run(action: () => Promise<unknown>) {
@@ -61,7 +63,8 @@ export default function MyAddressesScreen() {
   function addAddress() {
     if (!newLabel.trim() || !newFull.trim() || busy) return;
     void run(async () => {
-      await add(newLabel.trim(), newFull.trim());
+      await add(newLabel.trim(), newFull.trim(), newAt);
+      setNewAt(null);
       setNewLabel('');
       setNewFull('');
       setShowModal(false);
@@ -174,14 +177,14 @@ export default function MyAddressesScreen() {
             <TextInput
               style={[s.input, s.inputMulti]}
               value={newFull}
-              onChangeText={setNewFull}
+              onChangeText={(t) => { setNewFull(t); if (!t.trim()) setNewAt(null); }}
               placeholder="Street, area, city"
               placeholderTextColor={C.muted + '99'}
               multiline
               numberOfLines={3}
               textAlignVertical="top"
             />
-            <UseMyLocationButton onAddress={setNewFull} />
+            <UseMyLocationButton onAddress={(a, at) => { setNewFull(a); setNewAt(at); }} />
 
             <View style={s.modalActions}>
               <TouchableOpacity style={s.cancelBtn} onPress={() => setShowModal(false)} activeOpacity={0.7}>

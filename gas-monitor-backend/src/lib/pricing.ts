@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { kgFromSize, sizeLabel, splitSizes } from './cylinderSizes';
 import { branchAvailability } from './openingHours';
 import { demoStoreFilter, reviewerEmails } from './reviewAccess';
 import { liveVendorWhere } from './billing';
@@ -200,22 +201,26 @@ export async function priceListingOrder(
     throw new PricingError('Choose loose gas to order by weight or amount');
   }
 
-  const offered = [
-    ...listing.cylinderSizes,
-    ...(listing.otherSizes ?? '').split(',').map((s) => s.trim())
-  ].filter((s) => kgOf(s) != null);
+  // Sizes are matched by weight, not spelling ("12.5kg" from an old cart = "12.5 kg"), against
+  // the listing's tidied sizes (lib/cylinderSizes.ts: 0.5 to 1,000 kg, old free text included).
+  const offered = splitSizes(listing.cylinderSizes, listing.otherSizes).sizes;
+  const askedKg = kgFromSize(cylinderSize);
 
   let kg: number;
+  let label: string | undefined;
   if (offered.length === 0 && cylinderSize === PER_KG_SIZE) {
     kg = 1;
-  } else if (offered.includes(cylinderSize)) {
-    kg = kgOf(cylinderSize)!;
+  } else if (askedKg != null && offered.includes(sizeLabel(askedKg))) {
+    kg = askedKg;
+    label = sizeLabel(kg);
   } else {
     throw new PricingError(`${listing.vendor.businessName} does not sell the ${cylinderSize} size`);
   }
 
   const unitPrice = Math.round(listing.pricePerKg * kg);
   return {
+    // The size as stored on the order, in the one spelling ("12.5 kg").
+    ...(label ? { cylinderSize: label } : {}),
     supplierName: listing.vendor.businessName,
     unitPrice,
     totalAmount: withDelivery(unitPrice, quantity, DELIVERY_FEE),

@@ -51,13 +51,20 @@ export function statusMetaFor(o: Pick<ConsumerOrder, 'status' | 'paystackStatus'
   return isExpiredUnpaid(o) ? { ...meta, label: 'Payment not completed' } : meta;
 }
 
-export function statusContentFor(o: Pick<ConsumerOrder, 'status' | 'paystackStatus'>) {
+export function statusContentFor(o: Pick<ConsumerOrder, 'status' | 'paystackStatus'> & Partial<Pick<ConsumerOrder, 'riderId' | 'fareStatus'>>) {
   if (isExpiredUnpaid(o)) {
     return {
       icon: 'xmark.circle.fill',
       headline: 'Payment Not Completed',
       sub: 'Payment for this order was not completed, so it was cancelled. You were not charged. If you did pay, it will update here on its own.',
     };
+  }
+  // Open bidding (lib/deliveryNegotiation.ts on the server).
+  if (o.status === 'ACCEPTED' && o.fareStatus === 'AWAITING_TOPUP') {
+    return { icon: 'storefront.fill', headline: 'Pay the Fare Difference', sub: 'A rider is ready. Pay the rest of the agreed fare so they can collect your order.' };
+  }
+  if (o.status === 'ACCEPTED' && !o.riderId && o.fareStatus === 'NEGOTIATING') {
+    return { icon: 'storefront.fill', headline: 'Finding a Rider', sub: 'Your supplier accepted the order. Riders are answering your fare below.' };
   }
   return STATUS_CONTENT[o.status];
 }

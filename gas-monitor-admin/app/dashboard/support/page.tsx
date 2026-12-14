@@ -19,7 +19,7 @@ import type {
   TicketRow
 } from '@/admin/modules/types';
 
-const CATEGORIES: TicketCategory[] = ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'OTHER'];
+const CATEGORIES: TicketCategory[] = ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'MEASUREMENT', 'ACCESSORY', 'SERVICE', 'SAFETY', 'OTHER'];
 const PRIORITIES: TicketPriority[] = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
 
 export default function SupportPage() {

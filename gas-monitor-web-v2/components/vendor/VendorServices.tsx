@@ -3,6 +3,9 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Button } from '@/components/motion/button/base';
+import { useVendorAccess } from '@/lib/vendor-access';
+import { vendorApi, type Branch } from '@/lib/api';
+import { BranchMultiPicker } from './BranchMultiPicker';
 import { formatNaira } from '@/lib/format';
 import {
   REQUEST_STATUS_LABEL,
@@ -28,15 +31,31 @@ export function VendorServices() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [pins, setPins] = useState<Record<string, string>>({});
+  // Owner, or staff whose role allows it (vendor staff roles); the server checks each request too.
+  const { can, access } = useVendorAccess();
+  const canView = can('services.view');
+  const canHandle = can('services.handle');
+  const canEdit = can('services.edit');
+  // Branches this person may offer services from (staff: theirs; the server narrows the list).
+  const [branches, setBranches] = useState<Branch[]>([]);
+  useEffect(() => {
+    vendorApi
+      .getBranches()
+      .then((b) => setBranches(b.branches.filter((x) => x.isActive && !x.suspendedAt)))
+      .catch(() => setBranches([]));
+  }, []);
+  const branchName = (id: string) => branches.find((b) => b.id === id)?.name;
+  // "The whole business" is for the owner and staff on every branch.
+  const wholeBusinessAllowed = !access || access.isOwner || access.allBranches;
 
   const load = useCallback(() => {
-    Promise.all([vendorServicesApi.list(), vendorServicesApi.requests()])
+    Promise.all([vendorServicesApi.list(), canView ? vendorServicesApi.requests() : Promise.resolve([])])
       .then(([s, r]) => {
         setServices(s);
         setRequests(r);
       })
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load your services.'));
-  }, []);
+  }, [canView]);
   useEffect(load, [load]);
 
   async function act(r: VendorServiceRequest, action: 'accept' | 'start' | 'decline' | 'cancel' | 'complete') {
@@ -81,6 +100,7 @@ export function VendorServices() {
         </div>
       )}
 
+      {canView && (
       <section>
         <h3 className="mb-3 text-lg font-semibold">Bookings to handle</h3>
         {open.length === 0 ? (
@@ -93,10 +113,12 @@ export function VendorServices() {
                   <div>
                     <p className="font-semibold">{r.service.title}</p>
                     <p className="text-sm text-muted-foreground">
-                      {r.customer.name}
-                      {r.customer.phone ? ` · ${r.customer.phone}` : ''} · {r.preferredTime}
+                      {r.customerHidden ? '' : `${r.customer.name} · `}
+                      {r.customer.phone ? `${r.customer.phone} · ` : ''}
+                      {r.preferredTime}
                     </p>
                     <p className="text-sm text-muted-foreground">{r.address}</p>
+                    {branches.length > 1 && r.branch && <p className="text-xs text-muted-foreground">Served by {r.branch.name}</p>}
                     {r.notes && <p className="mt-1 text-sm">“{r.notes}”</p>}
                   </div>
                   <div className="text-right text-sm">
@@ -106,6 +128,7 @@ export function VendorServices() {
                     </p>
                   </div>
                 </div>
+                {canHandle && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   {r.status === 'REQUESTED' && (
                     <>
@@ -144,16 +167,18 @@ export function VendorServices() {
                     </Button>
                   )}
                 </div>
+                )}
               </li>
             ))}
           </ul>
         )}
       </section>
+      )}
 
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-lg font-semibold">Your services</h3>
-          {editing === null && (
+          {editing === null && canEdit && (
             <Button type="button" variant="secondary" size="sm" onClick={() => setEditing('new')}>
               Add a service
             </Button>
@@ -162,6 +187,8 @@ export function VendorServices() {
         {editing !== null && (
           <ServiceForm
             existing={editing === 'new' ? null : editing}
+            branches={branches}
+            wholeBusinessAllowed={wholeBusinessAllowed}
             onCancel={() => setEditing(null)}
             onSaved={() => {
               setEditing(null);
@@ -186,7 +213,15 @@ export function VendorServices() {
                     {s.pricingNote ? ` · ${s.pricingNote}` : ''}
                     {s.areas.length ? ` · ${s.areas.join(', ')}` : ''}
                   </p>
+                  {branches.length > 1 && (
+                    <p className="text-xs text-muted-foreground">
+                      {(s.branchIds ?? []).length === 0
+                        ? 'Whole business'
+                        : (s.branchIds ?? []).map((id) => branchName(id) ?? 'another branch').join(', ')}
+                    </p>
+                  )}
                 </div>
+                {canEdit && s.canEdit !== false && (
                 <div className="flex gap-2">
                   <Button type="button" variant="secondary" size="sm" onClick={() => setEditing(s)}>
                     Edit
@@ -205,6 +240,7 @@ export function VendorServices() {
                     {s.isActive ? 'Hide' : 'Show'}
                   </Button>
                 </div>
+                )}
               </li>
             ))}
           </ul>
@@ -218,7 +254,8 @@ export function VendorServices() {
             {past.slice(0, 30).map((r) => (
               <li key={r.id} className="flex flex-wrap justify-between gap-2 p-3">
                 <span>
-                  {r.service.title} · {r.customer.name}
+                  {r.service.title}
+                  {r.customerHidden ? '' : ` · ${r.customer.name}`}
                 </span>
                 <span className="text-muted-foreground">
                   {REQUEST_STATUS_LABEL[r.status]}
@@ -233,7 +270,25 @@ export function VendorServices() {
   );
 }
 
-function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService | null; onSaved: () => void; onCancel: () => void }) {
+function ServiceForm({
+  existing,
+  branches,
+  wholeBusinessAllowed,
+  onSaved,
+  onCancel
+}: {
+  existing: VendorService | null;
+  /** The branches this person may offer it from (staff: theirs). */
+  branches: Branch[];
+  /** "The whole business" is for the owner and every-branch staff. */
+  wholeBusinessAllowed: boolean;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  // Empty = the whole business. A new service from someone who cannot choose that starts on their first branch.
+  const [branchIds, setBranchIds] = useState<string[]>(
+    existing?.branchIds ?? (existing?.branchId ? [existing.branchId] : wholeBusinessAllowed ? [] : branches.slice(0, 1).map((b) => b.id))
+  );
   const [category, setCategory] = useState<ServiceCategory>(existing?.category ?? 'INSTALLATION');
   const [title, setTitle] = useState(existing?.title ?? '');
   const [description, setDescription] = useState(existing?.description ?? '');
@@ -259,8 +314,13 @@ function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService 
         calloutFee,
         pricingNote: note.trim() || undefined,
         areas: areas.split(',').map((a) => a.trim()).filter((a) => a.length >= 2),
-        radiusKm: radius.trim() ? Number(radius) : null
+        radiusKm: radius.trim() ? Number(radius) : null,
+        branchIds
       };
+      if (!wholeBusinessAllowed && branchIds.length === 0) {
+        setBusy(false);
+        return setError('Choose at least one of your branches.');
+      }
       if (existing) await vendorServicesApi.update(existing.id, payload);
       else await vendorServicesApi.create(payload);
       onSaved();
@@ -273,6 +333,16 @@ function ServiceForm({ existing, onSaved, onCancel }: { existing: VendorService 
 
   return (
     <form onSubmit={save} noValidate className="mb-4 space-y-3 rounded-2xl border border-border bg-card p-5">
+      {branches.length > 1 && (
+        <BranchMultiPicker
+          branches={branches}
+          value={branchIds}
+          onChange={setBranchIds}
+          label="Offered from"
+          hint="A booking goes to the ticked branch nearest the customer."
+          allLabel={wholeBusinessAllowed ? 'The whole business (every branch)' : undefined}
+        />
+      )}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-sm">
           <span className="mb-1 block font-medium">Kind of service</span>

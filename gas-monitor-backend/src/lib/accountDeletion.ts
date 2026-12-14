@@ -101,6 +101,40 @@ export async function eraseAccount(user: User, proof: ReauthProof | string): Pro
 }
 
 /**
+ * What deleting this account would do, read before asking for the password, so the
+ * person sees what they lose (and anything that stops it) before they confirm.
+ * Changes nothing. The DELETE route still checks everything again.
+ */
+export async function deletionPreview(user: User) {
+  const blocked = await blocker(user);
+  const [vendor, rider, company, staffPlaces] = await Promise.all([
+    prisma.vendorProfile.findUnique({ where: { userId: user.id }, select: { id: true, businessName: true } }),
+    prisma.riderProfile.findUnique({ where: { userId: user.id }, select: { id: true } }),
+    prisma.logisticsCompany.findUnique({ where: { userId: user.id }, select: { id: true, companyName: true } }),
+    prisma.vendorStaff.count({ where: { userId: user.id, status: 'ACTIVE' } })
+  ]);
+  let business: { name: string; branches: number; listings: number; services: number; staff: number } | null = null;
+  if (vendor) {
+    const [branches, listings, services, staff] = await Promise.all([
+      prisma.branch.count({ where: { vendorId: vendor.id, isActive: true } }),
+      prisma.gasListing.count({ where: { vendorId: vendor.id } }),
+      prisma.serviceListing.count({ where: { vendorId: vendor.id, isActive: true } }),
+      prisma.vendorStaff.count({ where: { vendorId: vendor.id, status: { in: ['INVITED', 'ACTIVE'] } } })
+    ]);
+    business = { name: vendor.businessName, branches, listings, services, staff };
+  }
+  const riders = company ? await prisma.riderProfile.count({ where: { companyId: company.id } }) : 0;
+  return {
+    canDelete: !blocked,
+    blocker: blocked ? { message: blocked.message, code: blocked.code ?? null } : null,
+    business,
+    rider: !!rider,
+    company: company ? { name: company.companyName, riders } : null,
+    staffPlaces
+  };
+}
+
+/**
  * Erasure by a super admin (no password: the admin is the authority). Applies
  * exactly the same refusals as self-service, so a customer waiting on a paid
  * delivery or a vendor owed money is never silently dropped.
@@ -125,6 +159,8 @@ async function anonymise(user: User): Promise<void> {
   const ops: Prisma.PrismaPromise<unknown>[] = [
     prisma.refreshToken.deleteMany({ where: { userId: user.id } }),
     prisma.address.deleteMany({ where: { userId: user.id } }),
+    // The optional household profile (data framework §4.2).
+    prisma.householdProfile.deleteMany({ where: { userId: user.id } }),
     prisma.cylinderProfile.deleteMany({ where: { userId: user.id } }),
     prisma.savedListing.deleteMany({ where: { userId: user.id } }),
     prisma.orderMessage.deleteMany({ where: { senderId: user.id } }),
@@ -166,9 +202,10 @@ async function anonymise(user: User): Promise<void> {
         prisma.gasListing.updateMany({ where: { vendorId: vendor.id }, data: { inStock: false, imageKey: null, imageKeys: [] } }),
         prisma.serviceListing.updateMany({ where: { vendorId: vendor.id }, data: { isActive: false, imageKey: null } }),
         prisma.branch.updateMany({ where: { vendorId: vendor.id }, data: { isActive: false } }),
-        prisma.branchStaff.updateMany({
-          where: { branch: { vendorId: vendor.id } },
-          data: { status: 'REVOKED', tokenHash: null }
+        // The business is gone, so is its team.
+        prisma.vendorStaff.updateMany({
+          where: { vendorId: vendor.id, status: { not: 'REVOKED' } },
+          data: { status: 'REVOKED', tokenHash: null, revokedAt: new Date() }
         }),
         // The business name stays: customers' past orders still show who they bought from.
         prisma.vendorProfile.update({ where: { id: vendor.id }, data: { phone: '', bio: null, logoUrl: null, rcNumber: null } })
@@ -199,9 +236,10 @@ async function anonymise(user: User): Promise<void> {
   // Every profile the account holds is closed, whatever role it signed up as.
   {
     ops.push(
-      prisma.branchStaff.updateMany({
+      // Staff places held at other businesses.
+      prisma.vendorStaff.updateMany({
         where: { userId: user.id },
-        data: { status: 'REVOKED', tokenHash: null, email: `deleted-${user.id}@deleted.invalid` }
+        data: { status: 'REVOKED', tokenHash: null, revokedAt: new Date(), email: `deleted-${user.id}@deleted.invalid` }
       })
     );
   }
@@ -232,6 +270,7 @@ async function anonymise(user: User): Promise<void> {
       data: {
         email: `deleted-${user.id}@deleted.invalid`,
         name: 'Deleted user',
+        activeVendorStaffId: null,
         phone: null,
         devicePhone: null,
         avatarUrl: null,
@@ -257,7 +296,15 @@ async function anonymise(user: User): Promise<void> {
         freeDeliveryCredits: 0,
         phoneVerifiedAt: null,
         pendingPhone: null,
-        phoneOtpHash: null
+        phoneOtpHash: null,
+        // What they told us about themselves and where they are (data framework §4.1).
+        customerCategory: null,
+        state: null,
+        lga: null,
+        city: null,
+        area: null,
+        signupSource: null,
+        signupCampaign: null
       }
     })
   );

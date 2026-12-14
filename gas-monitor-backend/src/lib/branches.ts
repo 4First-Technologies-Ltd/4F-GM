@@ -7,6 +7,8 @@ export const branchSchema = z.object({
   address: z.string().trim().min(1, 'Branch address is required').max(250),
   state: z.string().trim().min(2).max(80).optional(),
   city: z.string().trim().min(2).max(80).optional(),
+  /** Local government area (data framework §9.2). Empty clears it. */
+  lga: z.string().trim().max(80).transform((v) => v || null).nullable().optional(),
   phone: z.string().trim().min(1, 'Branch phone is required').max(30),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),

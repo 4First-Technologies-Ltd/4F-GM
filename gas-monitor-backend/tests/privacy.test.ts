@@ -14,7 +14,7 @@ const db = vi.hoisted(() => {
     vendorProfile: model(),
     riderProfile: model(),
     logisticsCompany: model(),
-    branchStaff: model(),
+    vendorStaff: model(),
     device: model(),
     appEvent: model(),
     campaignRecipient: model(),

@@ -18,7 +18,7 @@ const db = vi.hoisted(() => ({
   vendorProfile: { findUnique: vi.fn() },
   riderProfile: { findUnique: vi.fn() },
   logisticsCompany: { findUnique: vi.fn() },
-  branchStaff: { findMany: vi.fn(), count: vi.fn() }
+  vendorStaff: { findMany: vi.fn(), count: vi.fn() }
 }));
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));
 vi.mock('../src/lib/roles', async (orig) => ({

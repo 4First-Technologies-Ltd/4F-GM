@@ -1,9 +1,10 @@
 import type { Request, Response } from 'express';
-import type { GasListing, VendorProfile } from '@prisma/client';
+import type { Branch, GasListing, VendorProfile } from '@prisma/client';
 import { prisma } from '../lib/prisma';
-import { findMainBranch, findOwnBranch, isSellable } from '../lib/branches';
+import { findOwnBranch, isSellable } from '../lib/branches';
 import { checkOwnImageKey, withImage } from '../lib/images';
-import { deleteImage } from '../lib/storage';
+import { applyToCopies, deleteListingImageIfUnused, newCopyGroup } from '../lib/listingCopies';
+import type { VendorActor } from '../lib/vendorAccess';
 import { accessoryData, accessoryPatchSchema, accessorySchema } from '../lib/accessories';
 import { normaliseBusinessTypes } from '../lib/billing';
 
@@ -21,20 +22,20 @@ async function checkImages(vendorId: string, keys: (string | null | undefined)[]
   return null;
 }
 
-export async function createAccessory(req: Request, res: Response, profile: VendorProfile) {
+/** `branches` were resolved and checked by the caller (routes/vendor.ts): one copy per branch. */
+export async function createAccessory(req: Request, res: Response, profile: VendorProfile, branches: Branch[]) {
   const parsed = accessorySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-  const { branchId: requested, kind: _kind, ...input } = parsed.data;
+  const { branchId: _requested, kind: _kind, ...input } = parsed.data;
 
   const problem = await checkImages(profile.id, [input.imageKey, ...(input.imageKeys ?? [])]);
   if (problem) return res.status(400).json({ error: problem });
 
-  const branch = requested ? await findOwnBranch(profile.id, requested) : await findMainBranch(profile.id);
-  if (!branch || !isSellable(branch)) return res.status(400).json({ error: 'Choose one of your open branches' });
-
-  const listing = await prisma.gasListing.create({
-    data: { ...accessoryData(input), vendorId: profile.id, branchId: branch.id }
-  });
+  const copyGroupId = newCopyGroup(branches.length);
+  const listings = await prisma.$transaction(
+    branches.map((b) => prisma.gasListing.create({ data: { ...accessoryData(input), vendorId: profile.id, branchId: b.id, copyGroupId } }))
+  );
+  const listing = listings[0];
   // A gas vendor listing its first accessory now also sells accessories. Billing is unchanged.
   if (!profile.businessTypes.includes('ACCESSORIES')) {
     await prisma.vendorProfile.update({
@@ -42,10 +43,10 @@ export async function createAccessory(req: Request, res: Response, profile: Vend
       data: { businessTypes: normaliseBusinessTypes([...profile.businessTypes, 'ACCESSORIES']) }
     });
   }
-  return res.status(201).json({ listing: withImage(listing) });
+  return res.status(201).json({ listing: withImage(listing), listings: listings.map(withImage) });
 }
 
-export async function updateAccessory(req: Request, res: Response, profile: VendorProfile, existing: GasListing) {
+export async function updateAccessory(req: Request, res: Response, profile: VendorProfile, existing: GasListing, actor: VendorActor) {
   const parsed = accessoryPatchSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
   const input = parsed.data;
@@ -81,11 +82,13 @@ export async function updateAccessory(req: Request, res: Response, profile: Vend
           : {})
   };
   const listing = await prisma.gasListing.update({ where: { id: existing.id }, data });
+  // "Apply to all branches": the same change on the other copies, never their branch or stock.
+  const copiesUpdated = req.body?.applyToCopies === true ? await applyToCopies(actor, existing, data) : 0;
 
-  // Photos no longer used are removed from the bucket (best effort).
+  // Photos nothing uses any more are removed from the bucket (copies may still share them).
   const kept = new Set([listing.imageKey, ...listing.imageKeys].filter(Boolean));
   for (const old of [existing.imageKey, ...existing.imageKeys]) {
-    if (old && !kept.has(old)) await deleteImage(old);
+    if (old && !kept.has(old)) await deleteListingImageIfUnused(old);
   }
-  return res.json({ listing: withImage(listing) });
+  return res.json({ listing: withImage(listing), copiesUpdated });
 }

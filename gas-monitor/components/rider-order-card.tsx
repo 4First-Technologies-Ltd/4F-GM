@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, Platform, ActivityIndicator }
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import type { RiderOrder } from '@/lib/api';
 import { orderLabel } from '@/lib/orderLabel';
+import { TopUpWaitBanner } from '@/components/rider-fare-actions';
 import {
   RIDER_STATUS_META, fmtNaira, nextRiderAction, orderRef, supplierLabel, callNumber, openInMaps, pickupAddress,
 } from '@/lib/riderOrders';
@@ -36,6 +37,8 @@ export function RiderOrderCard({
 }) {
   const meta = RIDER_STATUS_META[order.status];
   const action = onAdvance ? nextRiderAction(order.status) : null;
+  // Open bidding: the customer is still paying the rest of the agreed fare, so the rider cannot collect yet.
+  const awaitingTopUp = order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED';
   const date = new Date(order.updatedAt).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' });
 
   return (
@@ -46,6 +49,8 @@ export function RiderOrderCard({
           <Text style={[s.pillText, { color: meta.color }]}>{meta.label}</Text>
         </View>
       </View>
+
+      {awaitingTopUp && <TopUpWaitBanner agreedFare={order.agreedFare} dueAt={order.topUpDueAt} />}
 
       <View style={s.line}>
         <IconSymbol name="storefront.fill" size={16} color={C.muted} />
@@ -90,16 +95,18 @@ export function RiderOrderCard({
               <IconSymbol name="phone.fill" size={20} color={C.accent} />
             </TouchableOpacity>
           )}
-          <TouchableOpacity
-            style={[s.actionBtn, advancing && { opacity: 0.7 }]}
-            onPress={onAdvance}
-            disabled={advancing}
-            activeOpacity={0.85}
-          >
-            {advancing
-              ? <ActivityIndicator color="#fff" size="small" />
-              : <Text style={s.actionText}>{action.label}</Text>}
-          </TouchableOpacity>
+          {!awaitingTopUp && (
+            <TouchableOpacity
+              style={[s.actionBtn, advancing && { opacity: 0.7 }]}
+              onPress={onAdvance}
+              disabled={advancing}
+              activeOpacity={0.85}
+            >
+              {advancing
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Text style={s.actionText}>{action.label}</Text>}
+            </TouchableOpacity>
+          )}
         </View>
       )}
     </TouchableOpacity>

@@ -20,7 +20,7 @@ import type {
 
 const STATUSES: TicketStatus[] = ['OPEN', 'PENDING', 'RESOLVED', 'CLOSED'];
 const PRIORITIES: TicketPriority[] = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
-const CATEGORIES: TicketCategory[] = ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'OTHER'];
+const CATEGORIES: TicketCategory[] = ['ORDER', 'PAYMENT', 'DELIVERY', 'ACCOUNT', 'VENDOR', 'DEVICE', 'MEASUREMENT', 'ACCESSORY', 'SERVICE', 'SAFETY', 'OTHER'];
 const STATUS_LABEL: Record<TicketStatus, string> = {
   OPEN: 'Open',
   PENDING: 'Waiting on customer',
@@ -130,9 +130,20 @@ export default function TicketPage() {
             <span className="adm-muted">#{ticket.number}</span> {ticket.subject}
           </h1>
           <p className="adm-page-meta">
+            {ticket.vendor && (
+              <>
+                <strong>{ticket.vendor.businessName}</strong> · {ticket.openedByRole ?? 'Staff'} ·{' '}
+              </>
+            )}
             {ticket.requesterName} · {ticket.requesterEmail} · opened {formatRelative(ticket.createdAt)} via{' '}
-            {humaniseEnum(ticket.channel).toLowerCase()}
+            {ticket.channel === 'BUSINESS' ? 'their business dashboard' : humaniseEnum(ticket.channel).toLowerCase()}
           </p>
+          {ticket.vendor && (
+            <p className="adm-page-meta">
+              Your reply also reaches them in the app. The owner and everyone with &ldquo;Contact 4FG support&rdquo; can read this
+              thread; internal notes stay here.
+            </p>
+          )}
         </div>
         <div className="adm-page-actions">
           <StatusBadge value={ticket.status} />

@@ -10,6 +10,8 @@ import { ordersApi, type InitializeOrderResult, type OrderQuote, type PaymentPro
 import { cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
 import { DELIVERY_FEE } from '@/lib/catalog';
 import { formatNaira } from '@/lib/format';
+import { UseMyLocation, fareNote, type Point } from '@/components/checkout/DeliveryLocation';
+import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/checkout/FareChoice';
 
 const AREAS = ['Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Other'];
 const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50';
@@ -32,12 +34,23 @@ export default function CartPage() {
   const [useFree, setUseFree] = useState(false);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  // Open bidding (only while switched on): the fare offered to riders, or "riders name their price".
+  const [fareChoice, setFareChoice] = useState<FareChoiceValue>(DEFAULT_FARE_CHOICE);
+  const fareRange = quote?.delivery?.bidding ? quote.delivery : null;
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<InitializeOrderResult | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
   const [done, setDone] = useState<{ pin: string | null } | null>(null);
+  // Delivery is priced by distance (backend lib/deliveryPricing.ts): the browser's location, else the address looked up.
+  const [point, setPoint] = useState<Point | null>(null);
+  const [placeText, setPlaceText] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? `${address.trim()}, ${area}` : ''), 600);
+    return () => window.clearTimeout(t);
+  }, [address, area]);
+  const where = { ...(point ? { deliveryLat: point.lat, deliveryLng: point.lng } : {}) };
 
   useEffect(() => {
     ordersApi
@@ -59,7 +72,7 @@ export default function CartPage() {
     let cancelled = false;
     const t = window.setTimeout(() => {
       ordersApi
-        .quote({ items: cartItems(cart), ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
+        .quote({ items: cartItems(cart), ...where, ...fareFields(fareRange, fareChoice, false), ...(placeText ? { deliveryAddress: placeText } : {}), ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}), ...(useFree ? { useFreeDelivery: true } : {}) })
         .then((q) => {
           if (cancelled) return;
           setQuote(q);
@@ -76,7 +89,7 @@ export default function CartPage() {
       window.clearTimeout(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, itemsKey, promoCode, useFree]);
+  }, [user, itemsKey, promoCode, useFree, placeText, point, fareChoice, fareRange?.bidding]);
 
   const estimate = useMemo(() => cartSubtotal(cart), [cart]);
   const total = quote ? quote.totalAmount : estimate + DELIVERY_FEE;
@@ -92,6 +105,8 @@ export default function CartPage() {
       const result = await ordersApi.initialize({
         items: cartItems(cart),
         deliveryAddress,
+        ...where,
+        ...fareFields(fareRange, fareChoice, false),
         ...(provider ? { paymentProvider: provider } : {}),
         ...(promoCode.trim() && !quote?.promoError ? { promoCode: promoCode.trim() } : {}),
         ...(useFree && quote?.freeDelivery ? { useFreeDelivery: true } : {})
@@ -230,7 +245,10 @@ export default function CartPage() {
                   <dd>{formatNaira(quote?.subtotal ?? estimate)}</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Delivery</dt>
+                  <dt className="text-muted-foreground">
+                    Delivery
+                    {fareNote(quote?.delivery) && <span className="ml-1 text-xs">· {fareNote(quote?.delivery)}</span>}
+                  </dt>
                   <dd>{quote?.freeDelivery ? 'Free' : formatNaira(quote?.deliveryFee ?? DELIVERY_FEE)}</dd>
                 </div>
                 {!!quote?.promoDiscount && (
@@ -244,6 +262,15 @@ export default function CartPage() {
                   <dd>{formatNaira(total)}</dd>
                 </div>
               </dl>
+              {fareRange && (
+                <FareChoice
+                  key={`${fareRange.minFare}-${fareRange.maxFare}`}
+                  quote={fareRange}
+                  value={fareChoice}
+                  onChange={setFareChoice}
+                  guest={false}
+                />
+              )}
               {quoteError && (
                 <p className="mt-3 text-xs text-destructive" role="alert">
                   {quoteError}
@@ -289,6 +316,7 @@ export default function CartPage() {
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium">Delivery address</span>
                     <input className={field} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House number, street, landmark" />
+                    <UseMyLocation point={point} onChange={setPoint} />
                   </label>
                   <div className="grid grid-cols-2 gap-3">
                     <label className="block text-sm">

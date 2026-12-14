@@ -38,15 +38,16 @@ export async function currentAddress(): Promise<{ address: string; lat: number; 
 /**
  * "Use my location" for any address form: fills the field with the address the
  * phone is at. The customer can still edit it (add a flat number, landmark).
+ * The point comes too: saved with the address, it prices delivery by distance.
  */
-export function UseMyLocationButton({ onAddress }: { onAddress: (address: string) => void }) {
+export function UseMyLocationButton({ onAddress }: { onAddress: (address: string, at: { lat: number; lng: number }) => void }) {
   const [busy, setBusy] = useState(false);
 
   async function run() {
     setBusy(true);
     try {
       const found = await currentAddress();
-      if (found) onAddress(found.address);
+      if (found) onAddress(found.address, { lat: found.lat, lng: found.lng });
     } finally {
       setBusy(false);
     }

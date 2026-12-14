@@ -6,6 +6,7 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { ApiRequestError, riderApi, type RiderJobsResponse } from '@/lib/api';
 import { fmtNaira } from '@/lib/riderOrders';
 import { orderLabel } from '@/lib/orderLabel';
+import { RiderFareActions } from '@/components/rider-fare-actions';
 
 const C = {
   card: '#FFFFFF',
@@ -26,6 +27,8 @@ const cardShadow = Platform.select({
 });
 
 const POLL_MS = 20_000;
+/** Faster while the rider has an offer out, so the customer's answer shows quickly. */
+const OFFER_POLL_MS = 6_000;
 const LOCATION_EVERY_MS = 3 * 60_000;
 
 /** Best effort: the pool works without a location, it just can't show distances or send nearby alerts. */
@@ -56,6 +59,7 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
   const [taking, setTaking] = useState<string | null>(null);
   const lastLocation = useRef(0);
   const online = data?.online ?? false;
+  const offering = !!data?.jobs.some((j) => j.myOffer);
 
   const load = useCallback(async () => {
     try {
@@ -69,9 +73,9 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
   useFocusEffect(
     useCallback(() => {
       load();
-      const id = setInterval(load, POLL_MS);
+      const id = setInterval(load, offering ? OFFER_POLL_MS : POLL_MS);
       return () => clearInterval(id);
-    }, [load]),
+    }, [load, offering]),
   );
 
   // While online, keep the location fresh so distances and nearby alerts stay right.
@@ -103,6 +107,10 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
     } finally {
       setToggling(false);
     }
+  }
+
+  async function taken() {
+    await Promise.all([load(), onTaken()]);
   }
 
   async function take(id: string) {
@@ -185,7 +193,10 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
                   </View>
                   <Text style={s.muted} numberOfLines={2}>{job.pickupAddress || 'Pickup address not set'}</Text>
                 </View>
-                <Text style={s.pay}>{job.riderPay > 0 ? fmtNaira(job.riderPay) : '—'}</Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={s.pay}>{job.riderPay > 0 ? fmtNaira(job.riderPay) : '—'}</Text>
+                  {job.negotiating && job.fare != null && <Text style={s.muted}>you earn · fare {fmtNaira(job.fare)}</Text>}
+                </View>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
                 <IconSymbol name="mappin" size={15} color={C.muted} />
@@ -194,8 +205,10 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
               <View style={s.jobFooter}>
                 <Text style={s.muted}>
                   {orderLabel(job)}
-                  {job.distanceKm != null ? ` · ${job.distanceKm} km to pickup` : ''} · {waited(job.waitingSince)}
+                  {job.distanceKm != null ? ` · ${job.distanceKm} km to pickup` : ''}
+                  {job.tripKm != null ? ` · ${job.tripKm} km trip` : ''} · {waited(job.waitingSince)}
                 </Text>
+                {!job.negotiating && (
                 <TouchableOpacity
                   style={[s.btnPrimary, (hasActiveJob || taking !== null) && { opacity: 0.5 }]}
                   disabled={hasActiveJob || taking !== null}
@@ -204,7 +217,11 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
                 >
                   {taking === job.id ? <ActivityIndicator color="#fff" /> : <Text style={s.btnPrimaryText}>Take job</Text>}
                 </TouchableOpacity>
+                )}
               </View>
+              {job.negotiating && (
+                <RiderFareActions job={job} disabled={hasActiveJob || taking !== null} onChanged={load} onTaken={taken} onError={setError} />
+              )}
             </View>
           ))}
         </>

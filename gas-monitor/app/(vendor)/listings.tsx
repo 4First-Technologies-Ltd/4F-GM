@@ -15,6 +15,7 @@ import { AccessoryForm, ACCESSORY_CATEGORY_LABEL } from '@/components/accessory-
 import { getSavedUser } from '@/lib/storage';
 import type { ApiUser } from '@/lib/api';
 import { useDrawer } from './_layout';
+import { MAX_SIZES, MAX_SIZE_KG, MIN_SIZE_KG, PRESET_SIZES_KG, inRange, kgFromSize, sizeLabel, tidySizes } from '@/lib/cylinderSizes';
 
 const C = {
   bg: '#EDF7ED',
@@ -43,11 +44,16 @@ const GAS_TYPES: { id: GasType; label: string; color: string }[] = [
   { id: 'OTHER',      label: 'Other',        color: '#7A9A7A' },
 ];
 
-const FIXED_SIZES = ['6 kg', '12.5 kg', '25 kg', '50 kg'];
+// Quick picks; vendors add any other weight from 0.5 to 1,000 kg (lib/cylinderSizes.ts).
+const PRESET_SIZES = PRESET_SIZES_KG.map(sizeLabel);
 
 interface ListingForm {
-  /** Empty means "the main branch" — the server picks it. */
+  /** Edit only: the one branch this copy is at. Empty means "the main branch". */
   branchId: string;
+  /** New product: the branches it goes to, one copy each (empty = the main branch). */
+  branchIds: string[];
+  /** Edit only: repeat the change on the other branches' copies (never their stock or branch). */
+  applyToCopies: boolean;
   gasType: GasType;
   customName: string;
   pricePerKg: string;
@@ -63,7 +69,7 @@ interface ListingForm {
 }
 
 function emptyForm(): ListingForm {
-  return { branchId: '', gasType: 'COOKING', customName: '', pricePerKg: '', cylinderSizes: [], otherSizes: '', sellsLoose: false, inStock: true, imagePreview: null };
+  return { branchId: '', branchIds: [], applyToCopies: false, gasType: 'COOKING', customName: '', pricePerKg: '', cylinderSizes: [], otherSizes: '', sellsLoose: false, inStock: true, imagePreview: null };
 }
 
 // ── Listing card ──────────────────────────────────────────────────────────────
@@ -153,6 +159,9 @@ function ListingCard({
 function ListingFormView({
   initial,
   branches,
+  isEdit,
+  copies,
+  unorderable = [],
   onSubmit,
   onCancel,
   loading,
@@ -160,6 +169,11 @@ function ListingFormView({
 }: {
   initial: ListingForm;
   branches: Branch[];
+  isEdit: boolean;
+  /** Edit only: how many other branches sell the same product. */
+  copies: number;
+  /** Edit only: entries customers cannot order (old free text). */
+  unorderable?: string[];
   onSubmit: (form: ListingForm) => void;
   onCancel: () => void;
   loading: boolean;
@@ -187,24 +201,74 @@ function ListingFormView({
   function toggleSize(sz: string) {
     set('cylinderSizes', form.cylinderSizes.includes(sz)
       ? form.cylinderSizes.filter((s) => s !== sz)
-      : [...form.cylinderSizes, sz]);
+      : tidySizes([...form.cylinderSizes, sz]));
+  }
+
+  // "Add a size": any weight the vendor fills.
+  const [typedSize, setTypedSize] = useState('');
+  function addSize() {
+    const kg = kgFromSize(typedSize);
+    if (kg == null || !inRange(kg)) {
+      setErrors((e) => ({ ...e, cylinderSizes: `Enter a weight between ${MIN_SIZE_KG} and ${MAX_SIZE_KG.toLocaleString()} kg, like 12.5` }));
+      return;
+    }
+    if (form.cylinderSizes.length >= MAX_SIZES && !form.cylinderSizes.includes(sizeLabel(kg))) {
+      setErrors((e) => ({ ...e, cylinderSizes: `At most ${MAX_SIZES} sizes` }));
+      return;
+    }
+    set('cylinderSizes', tidySizes([...form.cylinderSizes, kg]));
+    setTypedSize('');
   }
 
   function validate(): boolean {
     const errs: Record<string, string> = {};
     if (!form.pricePerKg || isNaN(Number(form.pricePerKg)) || Number(form.pricePerKg) <= 0)
       errs.pricePerKg = 'Enter a valid price per kg';
-    if (form.cylinderSizes.length === 0 && !form.otherSizes.trim() && !form.sellsLoose)
-      errs.cylinderSizes = 'Select a cylinder size, or turn on loose gas below';
+    if (form.cylinderSizes.length === 0 && !form.sellsLoose)
+      errs.cylinderSizes = 'Add a cylinder size, or turn on loose gas below';
     if (form.gasType === 'OTHER' && !form.customName.trim())
       errs.customName = 'Enter a name for this gas type';
+    if (!isEdit && branches.length > 1 && form.branchIds.length === 0)
+      errs.branchIds = 'Choose at least one branch';
     setErrors(errs);
     return Object.keys(errs).length === 0;
   }
 
   return (
     <ScrollView contentContainerStyle={f.container} keyboardShouldPersistTaps="handled">
-      {branches.length > 1 && (
+      {!isEdit && branches.length > 1 && (
+        <>
+          <Text style={f.sectionLabel}>Sell at</Text>
+          <Text style={{ color: C.muted, fontSize: 12, marginBottom: 8 }}>
+            Each branch gets its own copy, so stock and price can differ between branches.
+          </Text>
+          <View style={f.typeGrid}>
+            {branches.map((b) => {
+              const selected = form.branchIds.includes(b.id);
+              return (
+                <TouchableOpacity
+                  key={b.id}
+                  style={[f.typeBtn, selected && { borderColor: C.accent, backgroundColor: C.accentLight }]}
+                  onPress={() => set('branchIds', selected ? form.branchIds.filter((x) => x !== b.id) : [...form.branchIds, b.id])}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[f.typeBtnText, selected && { color: C.accent, fontWeight: '700' }]}>{selected ? '✓ ' : ''}{b.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          {!!errors.branchIds && <Text style={{ color: C.red, fontSize: 12, marginTop: 4 }}>{errors.branchIds}</Text>}
+        </>
+      )}
+      {isEdit && copies > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+          <Text style={{ flex: 1, color: C.text, fontSize: 13 }}>
+            Also apply changes at the other {copies === 1 ? 'branch' : `${copies} branches`} selling this product (their stock stays as it is)
+          </Text>
+          <Switch value={form.applyToCopies} onValueChange={(v) => set('applyToCopies', v)} trackColor={{ true: C.accent }} />
+        </View>
+      )}
+      {isEdit && branches.length > 1 && (
         <>
           <Text style={f.sectionLabel}>Branch</Text>
           <View style={f.typeGrid}>
@@ -289,9 +353,10 @@ function ListingFormView({
         {!!errors.pricePerKg && <Text style={f.error}>{errors.pricePerKg}</Text>}
       </View>
 
-      <Text style={f.sectionLabel}>Available Cylinder Sizes</Text>
+      <Text style={f.sectionLabel}>Cylinder sizes you fill</Text>
+      <Text style={{ color: C.muted, fontSize: 12, marginBottom: 8 }}>Tap a common size or add your own in kg. Each is priced at your price per kg.</Text>
       <View style={f.sizeGrid}>
-        {FIXED_SIZES.map((sz) => {
+        {PRESET_SIZES.map((sz) => {
           const active = form.cylinderSizes.includes(sz);
           return (
             <TouchableOpacity
@@ -306,16 +371,35 @@ function ListingFormView({
         })}
       </View>
 
-      <View style={f.field}>
-        <Text style={f.label}>Other sizes <Text style={{ color: C.muted, fontWeight: '400' }}>(optional)</Text></Text>
+      <View style={[f.field, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
         <TextInput
-          style={f.input}
-          value={form.otherSizes}
-          onChangeText={(t) => set('otherSizes', t)}
-          placeholder="e.g. 100 kg, 200 kg"
+          style={[f.input, { flex: 1 }]}
+          value={typedSize}
+          onChangeText={setTypedSize}
+          onSubmitEditing={addSize}
+          keyboardType="decimal-pad"
+          placeholder="Another size in kg, e.g. 10"
           placeholderTextColor={C.muted + '99'}
+          returnKeyType="done"
         />
+        <TouchableOpacity style={[f.sizeBtn, { paddingHorizontal: 14 }]} onPress={addSize} activeOpacity={0.8}>
+          <Text style={f.sizeBtnText}>Add size</Text>
+        </TouchableOpacity>
       </View>
+      {form.cylinderSizes.length > 0 && (
+        <View style={[f.sizeGrid, { marginBottom: 8 }]}>
+          {form.cylinderSizes.map((sz) => (
+            <TouchableOpacity key={sz} style={[f.sizeBtn, f.sizeBtnActive]} onPress={() => toggleSize(sz)} activeOpacity={0.8} accessibilityLabel={`Remove ${sz}`}>
+              <Text style={[f.sizeBtnText, f.sizeBtnTextActive]}>{sz}  ✕</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      {!!unorderable.length && (
+        <Text style={{ color: '#B45309', fontSize: 12, marginBottom: 8 }}>
+          Customers cannot order {unorderable.map((u) => `“${u}”`).join(', ')}: a size needs a weight in kg. Add it above as a weight if you fill it.
+        </Text>
+      )}
 
       {!!errors.cylinderSizes && <Text style={f.error}>{errors.cylinderSizes}</Text>}
 
@@ -384,6 +468,9 @@ export default function ListingsScreen() {
   // A business billed by subscription sells accessories and services, not gas.
   const [gasAllowed, setGasAllowed] = useState(true);
 
+  /** The same product at the business's other branches. */
+  const copiesOf = (l: GasListing | null) => (l?.copyGroupId ? listings.filter((x) => x.copyGroupId === l.copyGroupId && x.id !== l.id) : []);
+
   async function loadListings() {
     try {
       const [data, b] = await Promise.all([vendorApi.getListings(), vendorApi.getBranches()]);
@@ -404,23 +491,25 @@ export default function ListingsScreen() {
     setFormApiErr('');
     try {
       const payload = {
-        ...(form.branchId ? { branchId: form.branchId } : {}),
+        ...(editTarget ? (form.branchId ? { branchId: form.branchId } : {}) : form.branchIds.length ? { branchIds: form.branchIds } : {}),
         gasType: form.gasType,
         customName: form.gasType === 'OTHER' ? form.customName : undefined,
         pricePerKg: Number(form.pricePerKg),
         cylinderSizes: form.cylinderSizes,
-        otherSizes: form.otherSizes.trim() || undefined,
         sellsLoose: form.sellsLoose,
         inStock: form.inStock,
         ...(form.imageKey !== undefined ? { imageKey: form.imageKey } : {}),
       };
 
       if (editTarget) {
-        const updated = await vendorApi.updateListing(editTarget.id, payload);
-        setListings((prev) => prev.map((l) => (l.id === editTarget.id ? updated : l)));
+        const applyToCopies = form.applyToCopies && copiesOf(editTarget).length > 0;
+        const updated = await vendorApi.updateListing(editTarget.id, { ...payload, ...(applyToCopies ? { applyToCopies: true } : {}) });
+        // Other branches' copies changed too: read them all again.
+        if (applyToCopies) await loadListings();
+        else setListings((prev) => prev.map((l) => (l.id === editTarget.id ? updated : l)));
       } else {
         const created = await vendorApi.createListing(payload);
-        setListings((prev) => [created, ...prev]);
+        setListings((prev) => [...created, ...prev]);
       }
 
       setView('list');
@@ -485,10 +574,12 @@ export default function ListingsScreen() {
   const initialForm: ListingForm = editTarget
     ? {
         branchId: editTarget.branchId ?? '',
+        branchIds: [],
+        applyToCopies: false,
         gasType: editTarget.gasType,
         customName: editTarget.customName ?? '',
         pricePerKg: String(editTarget.pricePerKg),
-        cylinderSizes: editTarget.cylinderSizes,
+        cylinderSizes: tidySizes(editTarget.cylinderSizes),
         otherSizes: editTarget.otherSizes ?? '',
         sellsLoose: editTarget.sellsLoose ?? false,
         inStock: editTarget.inStock,
@@ -530,9 +621,11 @@ export default function ListingsScreen() {
           key={editTarget?.id ?? 'new-accessory'}
           branches={branches}
           existing={editTarget}
+          copies={copiesOf(editTarget).length}
           onCancel={() => { setView('list'); setEditTarget(null); }}
-          onSaved={(saved) => {
-            setListings((prev) => (prev.some((l) => l.id === saved.id) ? prev.map((l) => (l.id === saved.id ? saved : l)) : [saved, ...prev]));
+          onSaved={(saved, copiesUpdated) => {
+            if (copiesUpdated) void loadListings();
+            else setListings((prev) => [...saved.filter((x) => !prev.some((l) => l.id === x.id)), ...prev.map((l) => saved.find((x) => x.id === l.id) ?? l)]);
             setView('list');
             setEditTarget(null);
           }}
@@ -542,6 +635,9 @@ export default function ListingsScreen() {
           key={editTarget?.id ?? 'new'}
           initial={initialForm}
           branches={branches}
+          isEdit={!!editTarget}
+          copies={copiesOf(editTarget).length}
+          unorderable={editTarget?.unorderableSizes ?? []}
           onSubmit={handleSubmit}
           onCancel={() => { setView('list'); setEditTarget(null); }}
           loading={formLoading}
@@ -590,7 +686,16 @@ export default function ListingsScreen() {
                 <ListingCard
                   key={listing.id}
                   listing={listing}
-                  branchName={branches.length > 1 ? branches.find((b) => b.id === listing.branchId)?.name : undefined}
+                  branchName={
+                    branches.length > 1
+                      ? [
+                          branches.find((b) => b.id === listing.branchId)?.name,
+                          ...(copiesOf(listing).length
+                            ? [`also at ${copiesOf(listing).map((c) => branches.find((b) => b.id === c.branchId)?.name).filter(Boolean).join(', ')}`]
+                            : []),
+                        ].filter(Boolean).join(' · ')
+                      : undefined
+                  }
                   onEdit={() => openEdit(listing)}
                   onDelete={() => handleDelete(listing.id)}
                   onToggleStock={() => handleToggleStock(listing)}
