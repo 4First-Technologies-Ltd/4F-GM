@@ -10,7 +10,7 @@ const C = { bg: '#EDF7ED', card: '#FFFFFF', border: '#E0EEE0', text: '#1A2E1A', 
 
 /**
  * Invite friends (referrals): share your code; when a friend who signed up with it
- * pays for their first order, you both get a free delivery.
+ * pays for their first order, they get a free delivery; you earn one for every 10 friends who order.
  */
 export default function InviteScreen() {
   const [info, setInfo] = useState<ReferralInfo | null>(null);
@@ -40,9 +40,9 @@ export default function InviteScreen() {
       </View>
       <ScrollView contentContainerStyle={s.body}>
         <View style={s.card}>
-          <Text style={s.big}>Give a free delivery, get a free delivery</Text>
+          <Text style={s.big}>Invite friends, earn free deliveries</Text>
           <Text style={s.sub}>
-            When a friend signs up with your code and pays for their first order, you both get your next delivery free.
+            Your friend gets a free delivery on their first order. For every 10 friends who sign up with your code and pay for their first order, you get a free delivery too.
           </Text>
           {!info && !error && <ActivityIndicator color={C.accent} />}
           {!!error && <Text style={{ color: '#D32F2F' }}>{error}</Text>}
@@ -62,6 +62,7 @@ export default function InviteScreen() {
             <Row label="Free deliveries waiting" value={String(info.freeDeliveryCredits)} />
             <Row label="Friends who joined" value={String(info.invited)} />
             <Row label="Friends who ordered" value={String(info.rewarded)} />
+            {!!info.untilNextCredit && <Row label="Friends to your next free delivery" value={String(info.untilNextCredit)} />}
             <Text style={s.sub}>Use a free delivery by ticking it on the order screen.</Text>
           </View>
         )}

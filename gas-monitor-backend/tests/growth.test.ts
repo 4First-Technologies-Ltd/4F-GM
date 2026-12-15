@@ -4,8 +4,10 @@ const db = vi.hoisted(() => ({
   promoCode: { findUnique: vi.fn() },
   promoRedemption: { count: vi.fn() },
   order: { count: vi.fn(), findFirst: vi.fn() },
-  referral: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
+  referral: { findUnique: vi.fn(), updateMany: vi.fn(), create: vi.fn(), count: vi.fn() },
   user: { findUnique: vi.fn(), updateMany: vi.fn() },
+  $queryRaw: vi.fn(),
+  $transaction: vi.fn(),
   review: { create: vi.fn() }
 }));
 const notify = vi.hoisted(() => vi.fn());
@@ -37,6 +39,7 @@ const promo = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
   db.promoRedemption.count.mockResolvedValue(0);
   db.order.count.mockResolvedValue(0);
 });
@@ -125,7 +128,7 @@ describe('referrals', () => {
     expect(db.user.findUnique.mock.calls[0][0].where).toEqual({ referralCode: '4FGABC123' });
   });
 
-  it('rewards both people once, on the first paid order only', async () => {
+  it('gives the new customer a credit on their first paid order only', async () => {
     db.referral.findUnique.mockResolvedValue({ id: 'r1', referrerId: 'old', refereeId: 'new', status: 'PENDING' });
     db.order.count.mockResolvedValueOnce(2);
     await rewardReferralOnFirstPaidOrder('new', 'o2');
@@ -133,17 +136,34 @@ describe('referrals', () => {
 
     db.order.count.mockResolvedValueOnce(1);
     db.referral.updateMany.mockResolvedValueOnce({ count: 1 });
+    db.referral.count.mockResolvedValueOnce(3);
     await rewardReferralOnFirstPaidOrder('new', 'o1');
-    expect(db.user.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['old', 'new'] } }, data: { freeDeliveryCredits: { increment: 1 } } });
+    expect(db.user.updateMany).toHaveBeenCalledTimes(1); // only the new customer: the inviter is at 3 of 10
+    expect(db.user.updateMany).toHaveBeenCalledWith({ where: { id: 'new' }, data: { freeDeliveryCredits: { increment: 1 } } });
     expect(notify).toHaveBeenCalledTimes(2);
 
     // A second call loses the compare-and-set: no double reward.
     vi.clearAllMocks();
+    db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
     db.referral.findUnique.mockResolvedValue({ id: 'r1', referrerId: 'old', refereeId: 'new', status: 'PENDING' });
     db.order.count.mockResolvedValueOnce(1);
     db.referral.updateMany.mockResolvedValueOnce({ count: 0 });
     await rewardReferralOnFirstPaidOrder('new', 'o1');
     expect(db.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('the inviter earns a free delivery on every 10th invited customer who orders', async () => {
+    for (const [active, earns] of [[9, false], [10, true], [11, false], [20, true]] as const) {
+      vi.clearAllMocks();
+      db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(db));
+      db.referral.findUnique.mockResolvedValue({ id: 'r1', referrerId: 'old', refereeId: 'new', status: 'PENDING' });
+      db.order.count.mockResolvedValueOnce(1);
+      db.referral.updateMany.mockResolvedValueOnce({ count: 1 });
+      db.referral.count.mockResolvedValueOnce(active);
+      await rewardReferralOnFirstPaidOrder('new', 'o1');
+      const inviterPaid = db.user.updateMany.mock.calls.some((c) => c[0].where.id === 'old');
+      expect(inviterPaid).toBe(earns);
+    }
   });
 });
 

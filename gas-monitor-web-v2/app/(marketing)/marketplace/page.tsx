@@ -734,19 +734,67 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
   );
 }
 
+/** Accessories are products, not suppliers: the photo leads, then brand, name, one price and stock. */
+function AccessoryCard({ item }: { item: Listing }) {
+  const out = item.inStock === false || item.stockQty === 0;
+  const low = !out && item.stockQty != null && item.stockQty <= 5;
+  const rating = item.productRating && item.productRating.count > 0 ? item.productRating : null;
+  return (
+    <TiltCard max={6} glare={false} className="overflow-hidden border border-border/70 bg-card/50 backdrop-blur">
+      <Link href={`/marketplace/${item.id}`} className="block">
+        <div className="relative aspect-square w-full bg-muted/40">
+          {item.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={item.image} alt={item.title} className={`h-full w-full object-cover ${out ? 'opacity-60' : ''}`} loading="lazy" />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">No photo</div>
+          )}
+          {item.featured && (
+            <span className="absolute left-3 top-3 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900">Featured</span>
+          )}
+          {out && <span className="absolute right-3 top-3 rounded-full bg-background/90 px-3 py-1 text-xs font-medium">Sold out</span>}
+          {low && <span className="absolute right-3 top-3 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900">Only {item.stockQty} left</span>}
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-muted-foreground">
+            {item.accessoryCategory ? ACCESSORY_CATEGORY_LABEL[item.accessoryCategory] : 'Accessory'}
+            {item.brand && <> · {item.brand}</>}
+          </p>
+          <h3 className="mt-1 line-clamp-2 font-semibold leading-snug">{item.title}</h3>
+          <p className="mt-2 text-xl font-bold">{item.price != null ? formatNaira(item.price) : '—'}</p>
+          <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="truncate">{item.vendor}</span>
+              {item.verified && <Check size={10} className="shrink-0 text-green-600" aria-label="Verified" />}
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              {rating ? (
+                <>
+                  <Star size={12} className="fill-current text-amber-500" /> {rating.average.toFixed(1)} ({rating.count})
+                </>
+              ) : (
+                'New'
+              )}
+            </span>
+          </div>
+          <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <MapPin size={11} /> {[item.city, item.state].filter(Boolean).join(', ') || item.location}
+            {item.distanceKm != null && <strong className="ml-1 text-foreground">· {fmtKm(item.distanceKm)}</strong>}
+          </p>
+        </div>
+      </Link>
+    </TiltCard>
+  );
+}
+
 function ResultCard({ item }: { item: Listing }) {
-  const accessory = item.kind === 'ACCESSORY';
-  const lowStock = accessory && item.stockQty != null && item.stockQty > 0 && item.stockQty <= 5;
+  if (item.kind === 'ACCESSORY') return <AccessoryCard item={item} />;
   return (
     <TiltCard max={6} glare={false} className="overflow-hidden border border-border/70 bg-card/50 backdrop-blur">
       <Link href={`/marketplace/${item.id}`} className="block p-5">
-        {item.image && accessory && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={item.image} alt="" className="mb-4 aspect-[4/3] w-full rounded-lg object-cover" loading="lazy" />
-        )}
         <div className="flex items-start justify-between gap-2">
           <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-            {accessory && item.accessoryCategory ? ACCESSORY_CATEGORY_LABEL[item.accessoryCategory] : CATEGORY_LABEL[item.category]}
+            {CATEGORY_LABEL[item.category]}
           </span>
           {sellerRoleOf(item) === 'dealer' ? (
             <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">Authorized dealer</span>
@@ -756,8 +804,6 @@ function ResultCard({ item }: { item: Listing }) {
             <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground">Out of stock</span>
           ) : item.featured ? (
             <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900">Featured</span>
-          ) : lowStock ? (
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900">Only {item.stockQty} left</span>
           ) : (
             item.deliveryToday && <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-medium text-primary">Same-day</span>
           )}
@@ -804,7 +850,7 @@ function ResultCard({ item }: { item: Listing }) {
             <>
               <div>
                 <p className="text-xs text-muted-foreground">
-                  {item.pricePerKg != null || accessory ? 'Price' : item.minOrderQty ? `From (min ${item.minOrderQty})` : 'From'}
+                  {item.pricePerKg != null ? 'Price' : item.minOrderQty ? `From (min ${item.minOrderQty})` : 'From'}
                 </p>
                 <p className="font-semibold">
                   {item.pricePerKg != null ? (
@@ -813,10 +859,7 @@ function ResultCard({ item }: { item: Listing }) {
                       <span className="ml-1 text-xs font-normal text-muted-foreground">/ kg</span>
                     </>
                   ) : (
-                    <>
-                      {formatNaira(item.price!)}
-                      {accessory && <span className="ml-1 text-xs font-normal text-muted-foreground">each</span>}
-                    </>
+                    <>{formatNaira(item.price!)}</>
                   )}
                 </p>
               </div>

@@ -1,0 +1,23 @@
+# 4FG Smart Gas Monitor
+
+> 4FG Smart Gas Monitor, by 4First Technologies Limited (Nigeria), is a smart base that sits under an LPG cooking-gas cylinder, weighs it continuously and shows the gas left in a mobile app. It sends low-gas alerts and can reorder a refill from a verified supplier. The same site hosts a marketplace of gas suppliers, accessories and home gas services.
+
+## For households and businesses
+- [How it works](https://www.4fgmonitor.com/product): the monitor, live gas level, low-gas alerts and usage history.
+- [Marketplace](https://www.4fgmonitor.com/marketplace): compare cooking-gas suppliers (priced per kg), regulators, hoses, burners and cookers, nearest first.
+- [Services](https://www.4fgmonitor.com/services): gas installation, leak checks and repairs from local providers. Only a call-out fee is paid in the app; the work is agreed on site.
+- [Download the app](https://www.4fgmonitor.com/downloads): Android and iOS.
+
+## For gas vendors, riders and fleets
+- [For vendors](https://www.4fgmonitor.com/partner): list your products, receive orders and get paid out.
+- [Partner plan](https://www.4fgmonitor.com/pricing): plans and fees.
+- [Logistics partnerships](https://www.4fgmonitor.com/logistics-partners): bring a rider fleet onto the delivery network.
+
+## Company
+- [Contact](https://www.4fgmonitor.com/contact)
+- [Newsletter](https://www.4fgmonitor.com/newsletter)
+- [Privacy](https://www.4fgmonitor.com/privacy) · [Terms](https://www.4fgmonitor.com/terms)
+
+## Notes
+- Prices are in Nigerian naira (NGN). Supplier availability varies by state.
+- Account, cart and checkout pages are private and not meant for indexing.

@@ -31,7 +31,7 @@ import { hasProof, proofHint, reauthFields } from '../lib/reauth';
 import { signInWithIdentity, SocialSignInError } from '../lib/socialSignIn';
 import { marketingChange, signupConsent } from '../lib/consent';
 import { exportUserData } from '../lib/dataExport';
-import { recordReferral, referralCodeFor } from '../lib/referrals';
+import { recordReferral, referralCodeFor, REFERRALS_PER_CREDIT } from '../lib/referrals';
 import { PhoneError, sendPhoneCode, verifyPhoneCode } from '../lib/phoneVerification';
 import {
   appleRefreshTokenFromCode,
@@ -779,8 +779,10 @@ router.get(
       freeDeliveryCredits: me?.freeDeliveryCredits ?? 0,
       invited,
       rewarded,
+      perCredit: REFERRALS_PER_CREDIT,
+      untilNextCredit: REFERRALS_PER_CREDIT - (rewarded % REFERRALS_PER_CREDIT),
       shareUrl: `${web}/sign-up?ref=${code}`,
-      shareText: `Get your cooking gas delivered with 4FG Monitor. Sign up with my code ${code} and we both get a free delivery after your first order: ${web}/sign-up?ref=${code}`
+      shareText: `Get your cooking gas delivered with 4FG Monitor. Sign up with my code ${code} and get a free delivery after your first order: ${web}/sign-up?ref=${code}`
     });
   })
 );
