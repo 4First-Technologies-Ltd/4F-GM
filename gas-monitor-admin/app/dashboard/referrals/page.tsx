@@ -8,8 +8,8 @@ import { EmptyState, ErrorState, ForbiddenState, LoadingBlock } from '@/admin/pr
 import { usePermission } from '@/admin/permissions/use-permission';
 
 /**
- * Referrals (backend lib/referrals.ts): who invited whom. Both get a free delivery
- * when the new customer's first order is paid. Read-only.
+ * Referrals (backend lib/referrals.ts): who invited whom. The new customer gets a free
+ * delivery on their first paid order; the inviter earns one per 10 who have paid. Read-only.
  */
 
 interface Row {
@@ -44,7 +44,7 @@ export default function ReferralsPage() {
     <div className="adm-page">
       <h1 className="adm-page-title">Referrals</h1>
       <p className="adm-muted" style={{ marginTop: 'var(--space-2)' }}>
-        When someone signs up with a friend&apos;s code and pays for their first order, both get one free delivery (paid by 4FG).
+        When someone signs up with a friend&apos;s code and pays for their first order, the new customer gets one free delivery, and the inviter earns one for every 10 invited people who have paid (paid by 4FG).
       </p>
       {data && (
         <StatGrid columns={3}>

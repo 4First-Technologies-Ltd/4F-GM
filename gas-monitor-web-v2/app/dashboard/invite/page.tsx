@@ -7,7 +7,7 @@ import { Button } from '@/components/motion/button/base';
 
 /**
  * Invite friends (referrals): share your code or link. When a friend who signed up
- * with it pays for their first order, you both get a free delivery.
+ * with it pays for their first order, they get a free delivery; you earn one for every 10 friends who order.
  */
 export default function InvitePage() {
   const [info, setInfo] = useState<ReferralInfo | null>(null);
@@ -50,10 +50,10 @@ export default function InvitePage() {
       <div className="rounded-2xl border border-border bg-card p-6 md:p-8">
         <div className="mb-2 flex items-center gap-2 text-primary">
           <Gift className="h-5 w-5" aria-hidden />
-          <h2 className="text-xl font-semibold text-foreground">Give a free delivery, get a free delivery</h2>
+          <h2 className="text-xl font-semibold text-foreground">Invite friends, earn free deliveries</h2>
         </div>
         <p className="mb-6 text-sm text-muted-foreground">
-          When a friend signs up with your code and pays for their first order, you both get your next delivery free.
+          Your friend gets a free delivery on their first order. For every 10 friends who sign up with your code and pay for their first order, you get a free delivery too.
         </p>
         {error && (
           <p className="mb-4 flex items-start gap-2 text-sm text-destructive" role="alert">
@@ -82,11 +82,12 @@ export default function InvitePage() {
       </div>
 
       {info && (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { label: 'Free deliveries waiting', value: info.freeDeliveryCredits },
             { label: 'Friends who joined', value: info.invited },
-            { label: 'Friends who ordered', value: info.rewarded }
+            { label: 'Friends who ordered', value: info.rewarded },
+            ...(info.untilNextCredit ? [{ label: 'Friends to your next free delivery', value: info.untilNextCredit }] : [])
           ].map((s) => (
             <div key={s.label} className="rounded-2xl border border-border bg-card p-5">
               <p className="text-2xl font-bold text-foreground">{s.value}</p>

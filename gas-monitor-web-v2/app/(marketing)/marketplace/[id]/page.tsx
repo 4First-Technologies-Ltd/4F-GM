@@ -24,6 +24,8 @@ import { AddToCart } from "@/components/marketplace/AddToCart";
 import { ListingAlerts, ProductReviews, RecordView, RelatedListings, ShareListing } from "@/components/marketplace/ProductExtras";
 import { VendorReviews } from "@/components/marketplace/VendorReviews";
 import { formatNaira } from "@/lib/format";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { SITE_URL } from "@/lib/site";
 
 // Vendor listings come and go as vendors add, edit or lose approval, so the
 // page renders on request with a short cache rather than being prebuilt.
@@ -39,6 +41,13 @@ export async function generateMetadata({
   return {
     title: listing ? `${listing.title} — ${listing.vendor}` : "Listing",
     description: listing?.description,
+    alternates: { canonical: `/marketplace/${id}` },
+    openGraph: {
+      title: listing ? `${listing.title} — ${listing.vendor}` : "Listing",
+      description: listing?.description,
+      url: `/marketplace/${id}`,
+      ...(listing?.image ? { images: [listing.image] } : {}),
+    },
   };
 }
 
@@ -54,8 +63,36 @@ export default async function ListingPage({
   const accessory = listing.kind === "ACCESSORY";
   const lowStock = accessory && listing.stockQty != null && listing.stockQty > 0 && listing.stockQty <= 5;
 
+  const productLd: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    name: listing.title,
+    description: listing.description || undefined,
+    image: listing.image || undefined,
+    brand: listing.brand ? { "@type": "Brand", name: listing.brand } : undefined,
+    url: `${SITE_URL}/marketplace/${id}`,
+    ...(listing.reviews > 0 && listing.rating > 0
+      ? { aggregateRating: { "@type": "AggregateRating", ratingValue: listing.rating, reviewCount: listing.reviews } }
+      : {}),
+    ...(listing.price != null || listing.pricePerKg != null
+      ? {
+          offers: {
+            "@type": "Offer",
+            priceCurrency: "NGN",
+            price: listing.pricePerKg ?? listing.price,
+            ...(listing.pricePerKg != null
+              ? { priceSpecification: { "@type": "UnitPriceSpecification", price: listing.pricePerKg, priceCurrency: "NGN", unitCode: "KGM" } }
+              : {}),
+            availability: listing.inStock === false ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
+            seller: { "@type": "Organization", name: listing.vendor },
+          },
+        }
+      : {}),
+  };
+
   return (
     <main className="mx-auto max-w-5xl px-6 pb-24 pt-32">
+      <JsonLd data={productLd} />
       <Link
         href="/marketplace"
         className="text-sm text-muted-foreground hover:text-foreground"

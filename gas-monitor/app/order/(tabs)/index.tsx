@@ -21,6 +21,7 @@ import { locationLabel, useUserLocation } from '@/lib/location';
 import { StatePicker } from '@/components/state-picker';
 import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/fare-choice';
 import { deliveryTo, fareNote, ordersApi, marketplaceApi, monitorApi, savedApi, type MarketplaceListing, type OrderQuote, type PaymentProviderOption, type ReorderSuggestion, type AccessoryCategory } from '@/lib/api';
+import { ACCESSORY_CATEGORY_LABEL } from '@/components/accessory-form';
 import { useAddresses } from '@/hooks/use-addresses';
 import { UseMyLocationButton } from '@/components/use-my-location';
 import { quoteByAmount, quoteByKg, MIN_LOOSE_KG, MAX_LOOSE_KG } from '@/lib/looseOrder';
@@ -229,6 +230,51 @@ function toAccessory(l: MarketplaceListing, i: number): Supplier {
   };
 }
 
+// ── Accessory Card ────────────────────────────────────────────────────────────
+// A product, not a supplier: photo first, then brand, name, one price and stock.
+function AccessoryCard({
+  supplier,
+  distance,
+  onPress,
+}: {
+  supplier: Supplier;
+  distance: number | null;
+  onPress: () => void;
+}) {
+  const acc = supplier.accessory!;
+  const soldOut = !supplier.inStock;
+  const low = !soldOut && acc.stockQty != null && acc.stockQty <= 5;
+  return (
+    <TouchableOpacity style={[s.accCard, cardShadow]} activeOpacity={0.85} onPress={onPress}>
+      <View style={s.accPhoto}>
+        {supplier.imageUrl ? (
+          <Image source={{ uri: supplier.imageUrl }} style={{ width: '100%', height: '100%', opacity: soldOut ? 0.55 : 1 }} resizeMode="cover" />
+        ) : (
+          <Text style={s.accNoPhoto}>No photo</Text>
+        )}
+        {supplier.featured && <Text style={[s.accTag, { left: 10, backgroundColor: '#FEF3C7', color: '#78350F' }]}>★ Featured</Text>}
+        {soldOut ? (
+          <Text style={[s.accTag, { right: 10, backgroundColor: '#FFFFFFE6', color: C.text }]}>Sold out</Text>
+        ) : low ? (
+          <Text style={[s.accTag, { right: 10, backgroundColor: '#FEF3C7', color: '#78350F' }]}>Only {acc.stockQty} left</Text>
+        ) : null}
+      </View>
+      <View style={{ padding: 14, gap: 4 }}>
+        <Text style={s.accMeta} numberOfLines={1}>
+          {ACCESSORY_CATEGORY_LABEL[acc.category] ?? 'Accessory'}{acc.brand ? ` · ${acc.brand}` : ''}
+        </Text>
+        <Text style={s.accTitle} numberOfLines={2}>{acc.title}</Text>
+        <Text style={s.accPrice}>{fmtPrice(acc.price)}</Text>
+        <View style={s.accFoot}>
+          <Text style={s.accSeller} numberOfLines={1}>{supplier.name}{supplier.verified ? ' ✓' : ''}</Text>
+          <Text style={s.accSeller}>{supplier.rating != null ? `⭐ ${supplier.rating}` : 'New'}</Text>
+        </View>
+        {distance !== null && <Text style={s.accSeller}>{fmtDist(distance)} away</Text>}
+      </View>
+    </TouchableOpacity>
+  );
+}
+
 // ── Supplier Card ─────────────────────────────────────────────────────────────
 function SupplierCard({
   supplier,
@@ -255,10 +301,10 @@ function SupplierCard({
         </View>
 
         <View style={{ flex: 1 }}>
-          <Text style={s.supplierName} numberOfLines={1}>{supplier.accessory?.title ?? supplier.name}</Text>
+          <Text style={s.supplierName} numberOfLines={1}>{supplier.name}</Text>
           {supplier.featured && <Text style={s.featuredTag}>★ Featured</Text>}
           <Text style={s.supplierAddress} numberOfLines={1}>
-            {supplier.accessory ? `${supplier.accessory.brand ? `${supplier.accessory.brand} · ` : ''}${supplier.name}` : supplier.address}
+            {supplier.address}
           </Text>
           <View style={s.typeBadgeRow}>
             {supplier.types.map((t) => (
@@ -275,7 +321,7 @@ function SupplierCard({
           )}
           <View style={[s.openBadge, { backgroundColor: supplier.isOpen ? C.accentLight : '#FFF0F0' }]}>
             <Text style={[s.openText, { color: supplier.isOpen ? C.accent : C.red }]}>
-              {supplier.isOpen ? (supplier.accessory ? 'In stock' : 'Open') : supplier.accessory && supplier.hours === 'Out of stock' ? 'Sold out' : 'Closed'}
+              {supplier.isOpen ? 'Open' : 'Closed'}
             </Text>
           </View>
           {supplier.hours ? <Text style={s.hoursText}>{supplier.hours}</Text> : null}
@@ -298,11 +344,7 @@ function SupplierCard({
           )}
         </View>
         <View style={s.cardBottomRight}>
-          {supplier.accessory ? (
-            <Text style={s.pricePerKg}>{fmtPrice(supplier.accessory.price)}<Text style={s.pricePerKgUnit}> each</Text></Text>
-          ) : (
-            <Text style={s.pricePerKg}>{fmtPrice(supplier.pricePerKg)}<Text style={s.pricePerKgUnit}> / kg</Text></Text>
-          )}
+          <Text style={s.pricePerKg}>{fmtPrice(supplier.pricePerKg)}<Text style={s.pricePerKgUnit}> / kg</Text></Text>
           {supplier.rating != null ? <Text style={s.ratingText}>⭐ {supplier.rating}</Text> : <View />}
           <View style={[s.orderArrow, !supplier.isOpen && s.orderArrowClosed]}>
             <IconSymbol name="arrow.right" size={15} color={supplier.isOpen ? '#fff' : C.dim} />
@@ -901,14 +943,13 @@ export default function SuppliersScreen() {
               )}
             </View>
           ) : (
-            filtered.map((sup) => (
-              <SupplierCard
-                key={sup.id}
-                supplier={sup}
-                distance={sup.distance}
-                onPress={() => selectSupplier(sup)}
-              />
-            ))
+            filtered.map((sup) =>
+              sup.accessory ? (
+                <AccessoryCard key={sup.id} supplier={sup} distance={sup.distance} onPress={() => selectSupplier(sup)} />
+              ) : (
+                <SupplierCard key={sup.id} supplier={sup} distance={sup.distance} onPress={() => selectSupplier(sup)} />
+              ),
+            )
           )}
           <View style={{ height: 32 }} />
         </ScrollView>
@@ -1437,6 +1478,22 @@ const s = StyleSheet.create({
   suggestName: { fontSize: 14, fontWeight: '600', color: C.text },
   suggestPrice: { fontSize: 14, fontWeight: '700', color: C.accent },
   suggestNote: { fontSize: 11, color: C.muted },
+
+  accCard: {
+    backgroundColor: C.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: C.border,
+    overflow: 'hidden',
+  },
+  accPhoto: { width: '100%', aspectRatio: 1.2, backgroundColor: C.surface, alignItems: 'center', justifyContent: 'center' },
+  accNoPhoto: { color: C.muted, fontSize: 12 },
+  accTag: { position: 'absolute', top: 10, fontSize: 11, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, overflow: 'hidden' },
+  accMeta: { color: C.muted, fontSize: 12 },
+  accTitle: { color: C.text, fontSize: 16, fontWeight: '700' },
+  accPrice: { color: C.accent, fontSize: 20, fontWeight: '800', marginTop: 2 },
+  accFoot: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, marginTop: 6 },
+  accSeller: { color: C.muted, fontSize: 12, flexShrink: 1 },
 
   supplierCard: {
     backgroundColor: C.card,

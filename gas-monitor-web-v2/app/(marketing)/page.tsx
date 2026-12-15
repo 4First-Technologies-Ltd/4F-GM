@@ -19,6 +19,8 @@ import { BeatSection } from "@/components/scroll/BeatSection";
 import { TiltCard } from "@/components/motion/tilt-card";
 import { PhoneMockup } from "@/components/mobile/phone-mockup";
 import { NewsletterForm } from "@/components/site/NewsletterForm";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { COMPANY_NAME, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const section =
   "px-6 py-20 sm:py-28";
@@ -131,9 +133,36 @@ const faqs = [
   },
 ];
 
+const homeLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: COMPANY_NAME,
+    alternateName: SITE_NAME,
+    url: SITE_URL,
+    logo: `${SITE_URL}/icon.png`,
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE_NAME,
+    url: SITE_URL,
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map((f) => ({
+      "@type": "Question",
+      name: f.question,
+      acceptedAnswer: { "@type": "Answer", text: f.answer },
+    })),
+  },
+];
+
 export default function HomePage() {
   return (
     <main>
+      <JsonLd data={homeLd} />
       {/* Hero */}
       <BeatSection
         beat={0}

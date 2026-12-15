@@ -6,9 +6,12 @@ import { BeatSection } from "@/components/scroll/BeatSection";
 import { TiltCard } from "@/components/motion/tilt-card";
 import { AnimatedBadge } from "@/components/motion/animated-badge";
 import { ButtonLink } from "@/components/motion/button/base";
+import { JsonLd } from "@/components/seo/JsonLd";
+import { COMPANY_NAME, SITE_URL } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "How it works",
+  alternates: { canonical: "/product" },
   description:
     "From your cylinder to a reorder in your pocket — the 4FG experience, step by step.",
 };
@@ -44,9 +47,22 @@ const steps = [
   },
 ];
 
+const productLd = {
+  "@context": "https://schema.org",
+  "@type": "Product",
+  name: "4FG Smart Gas Monitor",
+  description:
+    "A smart base that sits under an LPG cylinder, weighs it continuously and shows the gas left in the 4FG app, with low-gas alerts and automatic refill ordering.",
+  url: `${SITE_URL}/product`,
+  category: "Smart home / LPG cylinder monitor",
+  brand: { "@type": "Brand", name: "4FG" },
+  manufacturer: { "@type": "Organization", name: COMPANY_NAME },
+};
+
 export default function ProductPage() {
   return (
     <main>
+      <JsonLd data={productLd} />
       <BeatSection
         beat={0}
         level={0.85}

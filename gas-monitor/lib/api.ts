@@ -1556,6 +1556,10 @@ export interface ReferralInfo {
   freeDeliveryCredits: number;
   invited: number;
   rewarded: number;
+  /** Invited people who must order for each free delivery you earn. */
+  perCredit?: number;
+  /** How many more invited people need to order for your next free delivery. */
+  untilNextCredit?: number;
   shareUrl: string;
   shareText: string;
 }
