@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
 
+import { tourTab } from '@/components/tour/TourTarget';
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 
@@ -27,6 +28,7 @@ export default function CompanyLayout() {
         name="index"
         options={{
           title: 'Riders',
+          tabBarButton: tourTab('company.tab.riders'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="person.fill" color={color} />,
         }}
       />
@@ -34,6 +36,7 @@ export default function CompanyLayout() {
         name="deliveries"
         options={{
           title: 'Deliveries',
+          tabBarButton: tourTab('company.tab.deliveries'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="shippingbox.fill" color={color} />,
         }}
       />
@@ -41,6 +44,7 @@ export default function CompanyLayout() {
         name="account"
         options={{
           title: 'Account',
+          tabBarButton: tourTab('company.tab.account'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="gearshape.fill" color={color} />,
         }}
       />

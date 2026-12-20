@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { TourTarget } from '@/components/tour/TourTarget';
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
@@ -145,6 +146,7 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
 
   return (
     <View style={{ gap: 12 }}>
+      <TourTarget id="rider.online">
       <View style={[s.toggleCard, cardShadow]}>
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -168,6 +170,7 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
           )}
         </TouchableOpacity>
       </View>
+      </TourTarget>
 
       {!!error && <Text style={s.error}>{error}</Text>}
 

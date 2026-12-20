@@ -3,6 +3,7 @@ import React from 'react';
 
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { tourTab } from '@/components/tour/TourTarget';
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 
@@ -46,6 +47,7 @@ export default function TabLayout() {
         name="marketplace"
         options={{
           title: 'Marketplace',
+          tabBarButton: tourTab('consumer.tab.marketplace'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="storefront.fill" color={color} />,
         }}
         listeners={{
@@ -60,6 +62,7 @@ export default function TabLayout() {
         name="history"
         options={{
           title: 'History',
+          tabBarButton: tourTab('consumer.tab.history'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="clock.fill" color={color} />,
         }}
       />
@@ -67,6 +70,7 @@ export default function TabLayout() {
         name="device"
         options={{
           title: 'Device',
+          tabBarButton: tourTab('consumer.tab.device'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="wifi" color={color} />,
         }}
       />
@@ -74,6 +78,7 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
+          tabBarButton: tourTab('consumer.tab.settings'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="gearshape.fill" color={color} />,
         }}
       />

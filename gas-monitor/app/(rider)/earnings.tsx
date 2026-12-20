@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import { View, Text, StyleSheet, FlatList, RefreshControl, ActivityIndicator, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -32,6 +34,7 @@ export default function RiderEarningsScreen() {
   const [data, setData] = useState<RiderEarningsResponse | null>(null);
   const [hasAccount, setHasAccount] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
+  useAutoTour('rider.earnings', !loading);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
@@ -64,7 +67,7 @@ export default function RiderEarningsScreen() {
       <StatusBar style="dark" />
 
       <View style={s.header}>
-        <Text style={s.title}>Earnings</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={s.title}>Earnings</Text><ScreenHelpButton tourId="rider.earnings" /></View>
         <Text style={s.subtitle}>Your share of the delivery fee on each order you deliver</Text>
       </View>
 
@@ -84,12 +87,12 @@ export default function RiderEarningsScreen() {
           ListHeaderComponent={
             <View style={{ gap: 12, marginBottom: 14 }}>
               {hasAccount === false && (
-                <TouchableOpacity style={s.notice} activeOpacity={0.8} onPress={() => router.push('/(rider)/profile')}>
+                <TourTarget id="riderEarnings.account"><TouchableOpacity style={s.notice} activeOpacity={0.8} onPress={() => router.push('/(rider)/profile')}>
                   <Text style={s.noticeText}>
                     You have not added a bank account yet, so we cannot pay you. Tap to add one on your profile.
                     Anything waiting is sent once you do.
                   </Text>
-                </TouchableOpacity>
+                </TouchableOpacity></TourTarget>
               )}
               {!!error && (
                 <View style={s.errBox}>
@@ -97,7 +100,7 @@ export default function RiderEarningsScreen() {
                 </View>
               )}
               {data && (
-                <View style={{ flexDirection: 'row', gap: 12 }}>
+                <TourTarget id="riderEarnings.summary" style={{ flexDirection: 'row', gap: 12 }}>
                   <View style={s.stat}>
                     <Text style={s.statLabel}>Paid to you</Text>
                     <Text style={s.statValue}>{naira(data.totals.paid)}</Text>
@@ -106,7 +109,7 @@ export default function RiderEarningsScreen() {
                     <Text style={s.statLabel}>On its way</Text>
                     <Text style={s.statValue}>{naira(data.totals.pending)}</Text>
                   </View>
-                </View>
+                </TourTarget>
               )}
             </View>
           }

@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet, Platform, ActivityIndicator, RefreshControl, Linking,
 } from 'react-native';
@@ -203,6 +205,7 @@ export default function OrderDetailScreen() {
   }, [id]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useAutoTour('consumer.order', !!order);
 
   if (loading) {
     return (
@@ -242,6 +245,7 @@ export default function OrderDetailScreen() {
           <Text style={s.headerTitle}>Order Details</Text>
           <Text style={s.headerSub}>{shortRef(order)}</Text>
         </View>
+        <ScreenHelpButton tourId="consumer.order" />
         <View style={[s.headerBadge, { backgroundColor: meta.bg, borderColor: meta.border }]}>
           <IconSymbol name={content.icon as any} size={18} color={meta.color} />
         </View>
@@ -256,7 +260,7 @@ export default function OrderDetailScreen() {
       >
 
         {/* Status banner */}
-        <View style={[s.statusBanner, { backgroundColor: meta.bg, borderColor: meta.border }]}>
+        <TourTarget id="order.status" style={[s.statusBanner, { backgroundColor: meta.bg, borderColor: meta.border }]}>
           <View style={[s.bannerIconCircle, { backgroundColor: meta.color + '18' }]}>
             <IconSymbol name={content.icon as any} size={28} color={meta.color} />
           </View>
@@ -264,21 +268,21 @@ export default function OrderDetailScreen() {
             <Text style={[s.bannerHeadline, { color: meta.color }]}>{content.headline}</Text>
             <Text style={[s.bannerSub, { color: meta.color + 'BB' }]}>{content.sub}</Text>
           </View>
-        </View>
+        </TourTarget>
 
         {/* Open bidding: choose a rider, or pay the rest of the agreed fare. */}
         {isNegotiating(order) && <FareNegotiation order={order} onSettled={load} />}
 
         {/* Delivery PIN: the rider can only complete the delivery with it. */}
         {!!order.deliveryPin && ['CONFIRMED', 'ACCEPTED', 'OUT_FOR_DELIVERY'].includes(order.status) && (
-          <Section title="Delivery PIN" icon="lock.fill">
+          <TourTarget id="order.pin"><Section title="Delivery PIN" icon="lock.fill">
             <Text style={{ color: C.accent, fontSize: 32, fontWeight: '800', letterSpacing: 12, textAlign: 'center' }}>
               {order.deliveryPin}
             </Text>
             <Text style={[s.supplierAddr, { textAlign: 'center', marginTop: 6 }]}>
               Give this PIN to the rider only once you have your gas.
             </Text>
-          </Section>
+          </Section></TourTarget>
         )}
 
         {/* Supplier */}
@@ -382,7 +386,7 @@ export default function OrderDetailScreen() {
 
         {order.status === 'OUT_FOR_DELIVERY' && <RiderTracking orderId={order.id} />}
         {!!order.riderId && ['ACCEPTED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(order.status) && (
-          <OrderChat orderId={order.id} side="CUSTOMER" />
+          <TourTarget id="order.chat"><OrderChat orderId={order.id} side="CUSTOMER" /></TourTarget>
         )}
 
         {order.status === 'DELIVERED' && (

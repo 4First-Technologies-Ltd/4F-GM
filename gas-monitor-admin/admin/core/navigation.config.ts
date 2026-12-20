@@ -139,7 +139,8 @@ export const NAVIGATION: NavSection[] = [
       { label: 'Services', route: '/dashboard/services', icon: IconChecklist, permission: 'services.read' },
       { label: 'Merchandising', route: '/dashboard/merchandising', icon: IconTag, permission: 'growth.read' },
       { label: 'Error logs', route: '/dashboard/error-logs', icon: IconBug, permission: 'errors.read' },
-      { label: 'Bug reports', route: '/dashboard/bugs', icon: IconChecklist, permission: 'bugs.read' }
+      { label: 'Bug reports', route: '/dashboard/bugs', icon: IconChecklist, permission: 'bugs.read' },
+      { label: 'App tours', route: '/dashboard/tours', icon: IconChecklist, permission: 'tours.read' }
     ]
   },
   {

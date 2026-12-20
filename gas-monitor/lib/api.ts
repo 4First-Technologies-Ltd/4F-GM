@@ -1722,6 +1722,36 @@ export const productReviewsApi = {
 export type SavedListing = MarketplaceListing & { savedAt: string };
 
 /** A signed-in customer's saved listings ("Save & continue shopping"). */
+/** In-app tours: what the server says about each one for this account (steps are admin-editable). */
+export interface TourStepDto { target?: string; optional?: boolean; title: string; body: string }
+export interface TourStateDto {
+  tourId: string;
+  enabled: boolean;
+  status: 'NEW' | 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED';
+  step: number;
+  autoStart: boolean;
+  steps: TourStepDto[];
+}
+
+export interface ChecklistItemDto { key: string; title: string; hint: string; done: boolean; target: string }
+export interface ChecklistDto { role: 'VENDOR' | 'RIDER'; items: ChecklistItemDto[]; doneCount: number; total: number; complete: boolean }
+
+export const toursApi = {
+  async checklist(): Promise<ChecklistDto | null> {
+    return (await request<{ checklist: ChecklistDto | null }>('/api/tours/checklist', { auth: true })).checklist;
+  },
+  async list(): Promise<TourStateDto[]> {
+    return (await request<{ tours: TourStateDto[] }>('/api/tours', { auth: true })).tours;
+  },
+  async save(tourId: string, status: 'IN_PROGRESS' | 'COMPLETED' | 'SKIPPED', step?: number): Promise<void> {
+    await request(`/api/tours/${encodeURIComponent(tourId)}`, {
+      method: 'PATCH',
+      auth: true,
+      body: JSON.stringify(step === undefined ? { status } : { status, step }),
+    });
+  },
+};
+
 export const savedApi = {
   /** Ids only, to show "saved" on an order screen without loading the list. */
   async ids(): Promise<string[]> {

@@ -88,6 +88,8 @@ export const ROLE_GRANTS: Record<AdminRole, string[]> = {
     'marketing.manage',
     // Promo codes and hiding/restoring reviews (backend routes/admin/growth.ts, requireOperations).
     'growth.manage',
+    // In-app tours: switch on/off, reword, show again, reset one person (backend routes/admin/tours.ts, requireOperations).
+    'tours.manage',
     // Subscription plans, free time, ending a subscription, moving a business between
     // commission and subscription billing (backend routes/admin/subscriptions.ts, requireOperations).
     'subscriptions.manage',

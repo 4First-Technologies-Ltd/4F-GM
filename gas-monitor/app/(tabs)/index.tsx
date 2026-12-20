@@ -1,4 +1,5 @@
 import { NotificationBell } from '@/components/notification-bell';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
 import { HomeStories } from '@/components/home-stories';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -215,6 +216,7 @@ function OrderSteps({ status }: { status: ConsumerOrder['status'] }) {
 
 // ── Screen ────────────────────────────────────────────────────────────────────
 export default function HomeScreen() {
+  useAutoTour('consumer.home');
   const { width } = useWindowDimensions();
   // Marketplace tiles show the nearest suppliers first, like the Suppliers tab.
   const { near } = useUserLocation();
@@ -424,6 +426,7 @@ export default function HomeScreen() {
         <View style={s.bento}>
           {/* Row 1: gauge tile + two stat tiles */}
           <View style={s.row}>
+            <TourTarget id="consumer.gauge" style={{ flex: 1 }}>
             <View style={[s.card, s.gaugeCard]}>
               <Text style={s.k}>Gas level</Text>
               <GaugeRing percentage={level} maxKg={maxKg} kgLeft={kgLeft} size={gaugeSize} />
@@ -435,6 +438,7 @@ export default function HomeScreen() {
                 <Pill label={`Live · ${status!.label}`} color={C.accent} bg={C.accentLight} />
               )}
             </View>
+            </TourTarget>
 
             <View style={s.col}>
               <View style={[s.card, s.fill]}>

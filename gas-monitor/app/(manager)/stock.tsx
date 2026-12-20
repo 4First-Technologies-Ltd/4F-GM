@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, ActivityIndicator, Alert, TextInput,
 } from 'react-native';
@@ -28,6 +30,7 @@ const nameOf = (l: GasListing) => (l.kind === 'ACCESSORY' ? l.title ?? 'Product'
 export default function StaffProductsScreen() {
   const { can, canAny, access, loading: accessLoading } = useVendorAccess();
   const [listings, setListings] = useState<GasListing[] | null>(null);
+  useAutoTour('manager.stock', !!listings && listings.length > 0);
   const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pricing, setPricing] = useState<{ id: string; value: string } | null>(null);
@@ -76,7 +79,7 @@ export default function StaffProductsScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar style="dark" />
       <View style={s.header}>
-        <Text style={s.title}>Products</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text style={s.title}>Products</Text><ScreenHelpButton tourId="manager.stock" /></View>
       </View>
       {accessLoading && !access ? (
         <ActivityIndicator color={C.accent} />
@@ -96,7 +99,7 @@ export default function StaffProductsScreen() {
           {listings?.map((l) => {
             const price = l.kind === 'ACCESSORY' ? `₦${(l.price ?? 0).toLocaleString('en-NG')} each` : `₦${l.pricePerKg.toLocaleString('en-NG')}/kg`;
             return (
-              <View key={l.id} style={s.card}>
+              <TourTarget key={l.id} id={l === listings[0] ? 'stock.first' : 'stock.' + l.id} style={s.card}>
                 <View style={s.rowBetween}>
                   <Text style={[s.cardTitle, { flex: 1 }]} numberOfLines={2}>{nameOf(l)}</Text>
                   <Text style={[s.badge, l.inStock ? s.in : s.out]}>{l.inStock ? 'In stock' : 'Out of stock'}</Text>
@@ -145,7 +148,7 @@ export default function StaffProductsScreen() {
                     )}
                   </View>
                 )}
-              </View>
+              </TourTarget>
             );
           })}
         </ScrollView>

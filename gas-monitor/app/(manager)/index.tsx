@@ -1,4 +1,5 @@
 import { NotificationBell } from '@/components/notification-bell';
+import { useAutoTour } from '@/components/tour/TourTarget';
 import React, { useCallback, useState } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, ActivityIndicator, Platform, Linking, Alert,
@@ -38,6 +39,7 @@ const STATUS_LABEL: Record<string, string> = {
  * phone; the delivery address is shown.
  */
 export default function StaffHomeScreen() {
+  useAutoTour('manager.home');
   const { access, loading: accessLoading, can, refresh } = useVendorAccess();
   const [orders, setOrders] = useState<VendorOrder[]>([]);
   const [filter, setFilter] = useState<string>('all');

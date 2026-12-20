@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { GettingStartedCard } from '@/components/tour/GettingStartedCard';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   RefreshControl, Platform, Linking,
@@ -164,6 +166,7 @@ function OrderCard({
 // ── Main screen ───────────────────────────────────────────────────────────────
 
 export default function VendorOrdersScreen() {
+  useAutoTour('vendor.home');
   const { openDrawer } = useDrawer();
   const [orders, setOrders] = useState<VendorOrder[]>([]);
   const [filter, setFilter] = useState<OrderStatus | 'ALL'>('ALL');
@@ -202,9 +205,12 @@ export default function VendorOrdersScreen() {
 
       {/* Header */}
       <View style={s.header}>
-        <TouchableOpacity style={s.menuBtn} onPress={openDrawer} activeOpacity={0.7}>
+        <TourTarget id="vendor.menu">
+          <TouchableOpacity style={s.menuBtn} onPress={openDrawer} activeOpacity={0.7}>
           <IconSymbol name="line.3.horizontal" size={22} color={C.accent} />
         </TouchableOpacity>
+        </TourTarget>
+        <TourTarget id="vendor.orders" style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
           <Text style={s.headerTitle}>Incoming Orders</Text>
           <Text style={s.headerSub}>
@@ -215,6 +221,7 @@ export default function VendorOrdersScreen() {
                 : 'All caught up'}
           </Text>
         </View>
+        </TourTarget>
         {pendingCount > 0 && (
           <View style={s.pendingBadge}>
             <Text style={s.pendingBadgeText}>{pendingCount}</Text>
@@ -225,6 +232,7 @@ export default function VendorOrdersScreen() {
 
       <ApprovalBanner kind="vendor" />
       <BillingBanner />
+      <GettingStartedCard tourTargetId="vendor.checklist" />
 
       {/* Branch pills (only when the vendor has more than one branch) */}
       {branches.length > 1 && (

@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { ReplayTourLink } from '@/components/tour/ReplayTourLink';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput,
   Platform, Alert, ActivityIndicator, KeyboardAvoidingView,
@@ -208,6 +209,7 @@ export default function RiderProfileScreen() {
           <SwitchRoleLink />
           <MyRating role="rider" />
           <SafetyLink />
+          <ReplayTourLink tourId="rider.home" />
           <ReportBugLink />
         <PrivacyLink />
           <DeleteAccountLink />

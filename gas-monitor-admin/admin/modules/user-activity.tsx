@@ -74,7 +74,12 @@ export const userActivityModule: ResourceConfig<UserActivityRow> = {
       accessor: (a) => a.createdAt,
       type: 'relative-date',
       priority: 1,
-      render: (a) => <span title={formatDateTime(a.createdAt)}>{formatRelative(a.createdAt)}</span>
+      render: (a) => (
+        <>
+          {formatDateTime(a.createdAt)}
+          <span className="adm-td-sub">{formatRelative(a.createdAt)}</span>
+        </>
+      )
     }
   ],
 
@@ -131,7 +136,7 @@ export const userActivityModule: ResourceConfig<UserActivityRow> = {
                 <span className="adm-muted">—</span>
               )
           },
-          { key: 'when', label: 'When', accessor: (a) => a.createdAt, type: 'date' }
+          { key: 'when', label: 'Date and time', accessor: (a) => a.createdAt, render: (a) => <>{formatDateTime(a.createdAt)}</> }
         ]
       }
     ]
