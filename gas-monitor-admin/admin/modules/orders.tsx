@@ -112,6 +112,17 @@ export const ordersModule: ResourceConfig<OrderRow> = {
 
   filters: [
     {
+      key: 'swap',
+      label: 'Cylinder swap',
+      type: 'select',
+      secondary: true,
+      options: [
+        { value: 'ANY', label: 'Any swap order' },
+        { value: 'COLLECTED', label: 'Empty collected' },
+        { value: 'NOT_RETURNED', label: 'No empty returned' }
+      ]
+    },
+    {
       key: 'status',
       label: 'Status',
       type: 'segmented',
@@ -147,6 +158,19 @@ export const ordersModule: ResourceConfig<OrderRow> = {
               o.items && o.items.length
                 ? o.items.map((i) => `${i.label} × ${i.quantity} = ₦${i.lineTotal.toLocaleString('en-NG')}`).join(' · ')
                 : null
+          },
+          {
+            key: 'swap',
+            label: 'Cylinder swap',
+            full: true,
+            accessor: (o) =>
+              !o.hasSwap
+                ? null
+                : o.swapOutcome === 'COLLECTED'
+                  ? `Empty collected at the door${o.emptiesCollectedAt ? ` · ${formatDateTime(o.emptiesCollectedAt)}` : ''}`
+                  : o.swapOutcome === 'NOT_RETURNED'
+                    ? 'No empty returned: not delivered, cancelled, gas to be refunded (delivery fee kept)'
+                    : 'Rider must collect the empty at the door'
           },
           { key: 'qty', label: 'Quantity', accessor: (o) => o.quantity, type: 'number' },
           { key: 'total', label: 'Total', accessor: (o) => o.totalAmount, type: 'currency' },

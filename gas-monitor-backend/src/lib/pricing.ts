@@ -34,6 +34,15 @@ export const LOOSE_SIZE = 'Loose';
 export const MIN_LOOSE_KG = 0.5;
 export const MAX_LOOSE_KG = 100;
 
+/**
+ * Cylinder swap: the customer hands back an empty cylinder of the same size and gets a full one
+ * (the vendor's own cylinder, like for like, no deposit). The stored label is "12.5 kg (swap)".
+ */
+export const SWAP_NOTE = '(swap)';
+export const swapLabel = (sizeLabelText: string) => `${sizeLabelText} ${SWAP_NOTE}`;
+/** A size label without its "(loose)" / "(swap)" note: "12.5 kg (swap)" → "12.5 kg". */
+export const plainSize = (label: string) => label.replace(/\((?:loose|swap)\)/i, '').trim();
+
 /** How much loose gas: exactly one of `kg` (to 0.1 kg) or `amount` (whole naira of gas, delivery extra). */
 export type LooseRequest = { kg?: number; amount?: number };
 
@@ -82,6 +91,8 @@ export type PricedOrder = {
   branchId?: string;
   /** Listing orders: what was priced. Absent = gas. */
   kind?: 'GAS' | 'ACCESSORY';
+  /** This listing order is a cylinder swap. */
+  swap?: boolean;
   /** Cart orders: every line (lib/pricing.ts priceCart). */
   lines?: PricedLine[];
 };
@@ -94,6 +105,8 @@ export type PricedLine = {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  /** A cylinder swap line (the customer returns an empty of the same size). */
+  swap?: boolean;
 };
 
 export class PricingError extends Error {
@@ -126,7 +139,9 @@ export async function priceListingOrder(
   quantity: number,
   loose: LooseRequest = {},
   /** Only app-store reviewer accounts may order from the demo store (lib/reviewAccess.ts). */
-  buyerIsReviewer = false
+  buyerIsReviewer = false,
+  /** A cylinder swap: only for a listing with swapEnabled and one of its weight sizes. */
+  swap = false
 ): Promise<PricedOrder> {
   const listing = await prisma.gasListing.findFirst({
     where: {
@@ -147,6 +162,8 @@ export async function priceListingOrder(
       cylinderSizes: true,
       otherSizes: true,
       sellsLoose: true,
+      swapEnabled: true,
+      swapDiscountPerKg: true,
       kind: true,
       title: true,
       price: true,
@@ -171,6 +188,7 @@ export async function priceListingOrder(
 
   // Accessories: fixed unit price; the stored size label is the product name (lib/accessories.ts).
   if (listing.kind === 'ACCESSORY') {
+    if (swap) throw new PricingError('Accessories cannot be swapped');
     if (loose.kg != null || loose.amount != null) throw new PricingError('Accessories are not sold by weight or amount');
     try {
       checkAccessoryQuantity(listing, quantity);
@@ -194,6 +212,10 @@ export async function priceListingOrder(
     };
   }
 
+  if (swap) {
+    if (!listing.swapEnabled) throw new PricingError(`${listing.vendor.businessName} does not offer cylinder swap on this listing`, 409);
+    if (cylinderSize === LOOSE_SIZE || loose.kg != null || loose.amount != null) throw new PricingError('A swap is for a whole cylinder, not loose gas');
+  }
   if (cylinderSize === LOOSE_SIZE) {
     return priceLooseOrder(listing, quantity, loose);
   }
@@ -217,10 +239,14 @@ export async function priceListingOrder(
     throw new PricingError(`${listing.vendor.businessName} does not sell the ${cylinderSize} size`);
   }
 
-  const unitPrice = Math.round(listing.pricePerKg * kg);
+  if (swap && !label) throw new PricingError('Choose the cylinder size you will hand back');
+  const perKg = swap ? Math.max(0, listing.pricePerKg - (listing.swapDiscountPerKg ?? 0)) : listing.pricePerKg;
+  const unitPrice = Math.round(perKg * kg);
+  if (swap && !(unitPrice > 0)) throw new PricingError('This swap has no price yet', 409);
   return {
-    // The size as stored on the order, in the one spelling ("12.5 kg").
-    ...(label ? { cylinderSize: label } : {}),
+    // The size as stored on the order, in the one spelling ("12.5 kg"), with "(swap)" for a swap.
+    ...(label ? { cylinderSize: swap ? swapLabel(label) : label } : {}),
+    ...(swap ? { swap: true } : {}),
     supplierName: listing.vendor.businessName,
     unitPrice,
     totalAmount: withDelivery(unitPrice, quantity, DELIVERY_FEE),
@@ -303,7 +329,8 @@ export function lineOf(p: PricedOrder, requested: { cylinderSize: string; quanti
     label: p.cylinderSize ?? requested.cylinderSize,
     quantity: p.quantity ?? requested.quantity,
     unitPrice: p.unitPrice,
-    lineTotal: p.totalAmount - (p.deliveryFee ?? 0)
+    lineTotal: p.totalAmount - (p.deliveryFee ?? 0),
+    ...(p.swap ? { swap: true } : {})
   };
 }
 
@@ -320,14 +347,14 @@ export function cartSummary(lines: { label: string; quantity: number }[]): strin
  * label becomes the lines summary and the quantity 1, so screens that print "size × qty" work.
  */
 export async function priceCart(
-  lines: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number }[],
+  lines: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number; swap?: boolean }[],
   buyerIsReviewer = false
 ): Promise<PricedOrder> {
   if (lines.length === 0) throw new PricingError('Your cart is empty');
   if (lines.length > MAX_CART_LINES) throw new PricingError(`A cart can hold up to ${MAX_CART_LINES} items`);
   const priced: PricedOrder[] = [];
   for (const l of lines) {
-    priced.push(await priceListingOrder(l.listingId, l.cylinderSize, l.quantity, { kg: l.looseKg, amount: l.looseAmount }, buyerIsReviewer));
+    priced.push(await priceListingOrder(l.listingId, l.cylinderSize, l.quantity, { kg: l.looseKg, amount: l.looseAmount }, buyerIsReviewer, !!l.swap));
   }
   const first = priced[0];
   if (priced.some((p) => p.vendorId !== first.vendorId || (p.branchId ?? null) !== (first.branchId ?? null))) {

@@ -9,6 +9,7 @@ import { addToCart, MAX_LINE_QTY, useCart } from '@/lib/cart';
 import { kgOf, priceFor } from '@/lib/marketplace';
 import { formatNaira } from '@/lib/format';
 import type { Listing } from '@/lib/catalog';
+import { isSwapSize, sizeChoices } from '@/lib/swap';
 
 /**
  * "Add to cart" on a vendor listing page: choose the size (gas) and how many, then keep
@@ -18,7 +19,7 @@ import type { Listing } from '@/lib/catalog';
 export function AddToCart({ listing }: { listing: Listing }) {
   const cart = useCart();
   const accessory = listing.kind === 'ACCESSORY';
-  const sizes = accessory ? listing.sizes : listing.sizes.filter((s) => kgOf(s) != null || s === 'Per kg');
+  const sizes = accessory ? listing.sizes : sizeChoices({ ...listing, sizes: listing.sizes.filter((s) => kgOf(s) != null || s === 'Per kg') });
   const [size, setSize] = useState(sizes[0] ?? '');
   const maxQty = accessory && listing.stockQty != null ? Math.max(1, Math.min(MAX_LINE_QTY, listing.stockQty)) : MAX_LINE_QTY;
   const [qty, setQty] = useState(1);
@@ -54,6 +55,11 @@ export function AddToCart({ listing }: { listing: Listing }) {
             ))}
           </select>
         </label>
+      )}
+      {isSwapSize(size) && (
+        <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+          Cylinder swap: you hand an empty cylinder of the same size to the rider and get a full one. You confirm this at checkout.
+        </p>
       )}
       <div className="flex items-center gap-2">
         <span className="text-sm font-medium">Quantity</span>

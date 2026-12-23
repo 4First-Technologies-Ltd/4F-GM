@@ -208,6 +208,7 @@ export function RiderJobPool({ hasActiveJob, onTaken }: { hasActiveJob: boolean;
               <View style={s.jobFooter}>
                 <Text style={s.muted}>
                   {orderLabel(job)}
+                  {job.hasSwap ? ' · collect their empty cylinder' : ''}
                   {job.distanceKm != null ? ` · ${job.distanceKm} km to pickup` : ''}
                   {job.tripKm != null ? ` · ${job.tripKm} km trip` : ''} · {waited(job.waitingSince)}
                 </Text>

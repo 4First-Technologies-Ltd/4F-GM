@@ -80,6 +80,9 @@ export interface Listing {
   pricePerKg?: number;
   /** Vendor can fill any quantity, so customers may order by kg or by amount. */
   sellsLoose?: boolean;
+  /** Cylinder swap (lib/swap.ts): the customer hands back an empty of the same size, at the per-kg price less this discount. */
+  swapEnabled?: boolean;
+  swapDiscountPerKg?: number;
   /** Minimum order quantity. The 4FG Monitor ships in tens. */
   minOrderQty?: number;
   /** Per-order delivery fee when it differs from DELIVERY_FEE (the 4FG Monitor's is admin-set). */

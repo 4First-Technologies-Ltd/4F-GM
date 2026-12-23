@@ -1,6 +1,7 @@
 import { track } from './analytics';
 import { useSyncExternalStore } from 'react';
 import * as SecureStore from 'expo-secure-store';
+import { isSwapSize, orderSize } from './swap';
 
 /**
  * The shopping cart, kept on this phone. One supplier branch per cart: one pickup, one rider,
@@ -85,6 +86,9 @@ export function useCart(): Cart | null {
   return useSyncExternalStore(subscribe, () => cart, () => cart);
 }
 
+/** Whether any line is a cylinder swap (the customer must hand back an empty). */
+export const cartHasSwap = (c: Cart | null) => !!c?.lines.some((l) => isSwapSize(l.size));
+
 export const cartCount = (c: Cart | null) => (c ? c.lines.reduce((t, l) => t + l.quantity, 0) : 0);
 export const cartSubtotal = (c: Cart | null) => (c ? c.lines.reduce((t, l) => t + l.unitPrice * l.quantity, 0) : 0);
 
@@ -143,5 +147,5 @@ export function clearCart() {
 
 /** What checkout sends: the server prices every line again. */
 export function cartItems(c: Cart) {
-  return c.lines.map((l) => ({ listingId: l.listingId, cylinderSize: l.size, quantity: l.quantity }));
+  return c.lines.map((l) => ({ listingId: l.listingId, ...orderSize(l.size), quantity: l.quantity }));
 }

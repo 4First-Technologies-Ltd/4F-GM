@@ -10,6 +10,8 @@ import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { MarketFilterSheet } from '@/components/market-filter-sheet';
 import { addToCart, cartCount, useCart } from '@/lib/cart';
+import { SwapTerms } from '@/components/swap-terms';
+import { isSwapSize, orderSize, swapPricePerKg, swapSizeOf } from '@/lib/swap';
 import { ProductExtras } from '@/components/product-extras';
 import { Banners } from '@/components/banners';
 import { clearRecentlyViewed, loadRecentlyViewed, recordView, type ViewedItem } from '@/lib/recentlyViewed';
@@ -77,6 +79,8 @@ interface Supplier {
   sellsLoose: boolean;
   /** Fixed cylinder sizes exist (otherwise the only size is the "Per kg" fallback). */
   hasSizes: boolean;
+  /** The supplier swaps cylinders (the customer hands back an empty of the same size): swap variants are in `options`. */
+  swapEnabled?: boolean;
   /** Km from the customer, worked out by the server from the branch location. */
   distanceKm: number | null;
   /** Set for an accessory: a product at a fixed price, ordered by quantity (no sizes, no loose). */
@@ -153,9 +157,22 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
   if (l.kind === 'ACCESSORY') return toAccessory(l, i);
   const sizes = [...l.cylinderSizes, ...(l.otherSizes ?? '').split(',').map((x) => x.trim())]
     .filter((x) => kgOf(x) != null);
-  const options: CylinderOpt[] = sizes.length
+  const baseOptions: CylinderOpt[] = sizes.length
     ? sizes.map((size) => ({ size, price: Math.round(l.pricePerKg * kgOf(size)!), label: size, sub: '' }))
     : [{ size: 'Per kg', price: Math.round(l.pricePerKg), label: 'Per kg', sub: 'Sold by weight' }];
+  // Cylinder swap (lib/swap.ts): each weight size gains a swap variant at the price per kg less the swap discount.
+  const swapEnabled = !!l.swapEnabled && sizes.length > 0;
+  const options: CylinderOpt[] = swapEnabled
+    ? [
+        ...baseOptions,
+        ...sizes.map((size) => ({
+          size: swapSizeOf(size),
+          price: Math.round(swapPricePerKg(l.pricePerKg, l.swapDiscountPerKg ?? 0) * kgOf(size)!),
+          label: size,
+          sub: 'Swap your empty',
+        })),
+      ]
+    : baseOptions;
   const name = l.vendor.businessName;
   return {
     id: l.id,
@@ -165,7 +182,8 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
     address: l.vendor.businessAddress,
     lat: l.vendor.lat ?? NaN,
     lng: l.vendor.lng ?? NaN,
-    sizes: options.map((o) => o.size),
+    sizes: baseOptions.map((o) => o.size),
+    swapEnabled,
     // Hours and the vendor's pause switch are decided by the server (Lagos time).
     isOpen: l.inStock && (l.availability?.openNow ?? true),
     hours: !l.inStock ? 'Out of stock' : l.availability && l.availability.label !== 'Open' ? l.availability.label : null,
@@ -416,6 +434,8 @@ export default function SuppliersScreen() {
 
   const [activeTab, setActiveTab] = useState<'new' | 'orders'>('new');
   const [selectedSize, setSelectedSize] = useState(1);
+  // The customer's confirmation that they will hand back an empty cylinder (cylinder swap, lib/swap.ts).
+  const [swapOk, setSwapOk] = useState(false);
   const [quantity, setQuantity] = useState(1);
   // At most 10 a time; an accessory whose stock is counted, at most what is left.
   const maxQty = selectedSupplier?.accessory?.stockQty != null ? Math.max(1, Math.min(10, selectedSupplier.accessory.stockQty)) : 10;
@@ -643,6 +663,10 @@ export default function SuppliersScreen() {
 
   async function handlePlaceOrder() {
     if (!selectedAddressId || !selectedSupplier || !selectedAddress) return;
+    if (mode === 'size' && isSwapSize(cylinder.size) && !swapOk) {
+      Alert.alert('Cylinder swap', 'Confirm that you will hand back an empty cylinder for the swap.');
+      return;
+    }
     setPlacing(true);
     try {
       const paymentProvider = provider ? { paymentProvider: provider } : {};
@@ -689,7 +713,7 @@ export default function SuppliersScreen() {
   function itemPayload() {
     const listingId = selectedSupplier?.id ?? '';
     return mode === 'size'
-      ? { listingId, cylinderSize: cylinder.size, quantity }
+      ? { listingId, ...orderSize(cylinder.size), quantity }
       : { listingId, cylinderSize: 'Loose', quantity: 1, ...(mode === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) };
   }
 
@@ -1042,12 +1066,13 @@ export default function SuppliersScreen() {
                     style={[s.sizeCard, selectedSize === i && s.sizeCardActive]}
                     onPress={() => setSelectedSize(i)} activeOpacity={0.7}>
                     <Text style={[s.sizeBadge, selectedSize === i && s.sizeBadgeActive]}>{c.label}</Text>
-                    <Text style={[s.sizeWeight, selectedSize === i && s.sizeWeightActive]}>{c.size}</Text>
+                    <Text style={[s.sizeWeight, selectedSize === i && s.sizeWeightActive]}>{isSwapSize(c.size) ? 'Swap' : c.size}</Text>
                     <Text style={[s.sizePrice, selectedSize === i && s.sizePriceActive]}>{fmtPrice(c.price)}</Text>
                     <Text style={[s.sizeSub, selectedSize === i && s.sizeSubActive]}>{c.sub}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
+              {isSwapSize(cylinder.size) && <SwapTerms checked={swapOk} onChange={setSwapOk} />}
             </View>
 
             <View style={[s.card, cardShadow]}>
@@ -1226,9 +1251,9 @@ export default function SuppliersScreen() {
           )}
 
           <TouchableOpacity
-            style={[s.placeBtn, (!selectedAddressId || placing || !looseReady) && { opacity: 0.55 }]}
+            style={[s.placeBtn, (!selectedAddressId || placing || !looseReady || (mode === 'size' && isSwapSize(cylinder.size) && !swapOk)) && { opacity: 0.55 }]}
             onPress={handlePlaceOrder}
-            disabled={!selectedAddressId || placing || !looseReady}
+            disabled={!selectedAddressId || placing || !looseReady || (mode === 'size' && isSwapSize(cylinder.size) && !swapOk)}
             activeOpacity={0.85}>
             {placing
               ? <ActivityIndicator color="#fff" />

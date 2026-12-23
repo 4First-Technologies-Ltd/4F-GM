@@ -271,6 +271,8 @@ export const ACTIVITY_RULES: Rule[] = [
     action: (c) => (c.body.status === 'DELIVERED' ? 'ORDER_DELIVERED' : c.body.status === 'OUT_FOR_DELIVERY' ? 'ORDER_PICKED_UP' : 'ORDER_STATUS_CHANGED'),
     resourceId: (c) => c.p[0],
     summary: (c) => (c.body.status === 'DELIVERED' ? `Delivered order ${short(c.p[0])}` : c.body.status === 'OUT_FOR_DELIVERY' ? `Picked up order ${short(c.p[0])}` : `Updated order ${short(c.p[0])}`) },
+  { method: 'POST', pattern: at(`/api/rider/orders/${ID}/swap-failed`), action: 'SWAP_FAILED', resource: 'order', role: 'RIDER',
+    resourceId: (c) => c.p[0], summary: (c) => `Reported no empty cylinder to swap on order ${short(c.p[0])}` },
 
   // ── Logistics companies ──
   { method: 'POST', pattern: at('/api/company/profile'), action: 'COMPANY_PROFILE_SAVED', resource: 'company', role: 'LOGISTICS_COMPANY',
@@ -299,7 +301,7 @@ export const USER_ACTIONS = [
   'SERVICE_CREATED', 'SERVICE_UPDATED', 'SERVICE_REQUEST_ACCEPTED', 'SERVICE_REQUEST_DECLINED', 'SERVICE_REQUEST_STARTED',
   'SERVICE_REQUEST_CANCELLED', 'SERVICE_REQUEST_COMPLETED',
   'TRIAL_STARTED', 'SUBSCRIPTION_CHECKOUT_STARTED', 'SUBSCRIPTION_PLAN_CHANGED', 'SUBSCRIPTION_CANCELLED', 'SUBSCRIPTION_RESUMED', 'CARD_REMOVED',
-  'RIDER_PROFILE_SAVED', 'RIDER_PROFILE_UPDATED', 'WENT_ONLINE', 'WENT_OFFLINE', 'JOB_TAKEN', 'JOB_RELEASED', 'ORDER_PICKED_UP', 'ORDER_DELIVERED',
+  'RIDER_PROFILE_SAVED', 'RIDER_PROFILE_UPDATED', 'WENT_ONLINE', 'WENT_OFFLINE', 'JOB_TAKEN', 'JOB_RELEASED', 'ORDER_PICKED_UP', 'ORDER_DELIVERED', 'SWAP_FAILED',
   'COMPANY_PROFILE_SAVED', 'COMPANY_PROFILE_UPDATED', 'RIDER_INVITED', 'RIDER_INVITE_CANCELLED', 'RIDER_REMOVED'
 ] as const;
 

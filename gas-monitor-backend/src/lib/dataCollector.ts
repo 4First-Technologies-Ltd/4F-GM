@@ -128,7 +128,7 @@ export function orderEvents(o: {
   const gasKg = lines
     .filter((l) => l.kind === 'GAS')
     .reduce((sum, l) => {
-      const kg = kgFromSize(String(l.label).replace(/\(loose\)/i, '').trim());
+      const kg = kgFromSize(String(l.label).replace(/\((?:loose|swap)\)/i, '').trim());
       return kg == null ? sum : sum + kg * l.quantity;
     }, 0);
   const base = {

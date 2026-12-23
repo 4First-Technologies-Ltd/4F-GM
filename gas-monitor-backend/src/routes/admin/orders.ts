@@ -44,6 +44,11 @@ router.get(
     if (typeof vendorId === 'string' && vendorId) {
       where.vendorId = vendorId;
     }
+    // Cylinder swaps (lib/swap.ts): every swap order, or those where the customer had no empty to hand back.
+    const swap = req.query.swap;
+    if (swap === 'ANY') where.hasSwap = true;
+    else if (swap === 'NOT_RETURNED') where.swapOutcome = 'NOT_RETURNED';
+    else if (swap === 'COLLECTED') where.swapOutcome = 'COLLECTED';
     if (query.q) {
       where.OR = [
         { id: { contains: query.q, mode: 'insensitive' } },
@@ -100,7 +105,7 @@ router.get(
       include: {
         ...LIST_INCLUDE,
         listing: { select: { id: true, gasType: true, customName: true, pricePerKg: true } },
-        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     if (!order) {

@@ -727,6 +727,10 @@ model GasListing {
   cylinderSizes     String[]
   /// Vendor can fill any quantity: customers may order by kg or by amount, not just by cylinder size.
   sellsLoose        Boolean            @default(false)
+  /// Cylinder swap: the customer hands back an empty cylinder of the same size and gets a full one
+  /// (the vendor's own cylinder, like for like, no deposit). Priced per kg less `swapDiscountPerKg`.
+  swapEnabled       Boolean            @default(false)
+  swapDiscountPerKg Float              @default(0)
   otherSizes        String?
   inStock           Boolean            @default(true)
   /// R2 key of the product photo (public bucket, see lib/storage.ts). Null = no photo.
@@ -892,6 +896,11 @@ model Order {
   /// Accessory orders: true once the quantity was taken off the listing's stock (on payment),
   /// so a cancellation puts it back exactly once (lib/accessories.ts).
   stockDeducted          Boolean                    @default(false)
+  /// A line of this order is a cylinder swap: the rider must collect the empty before handing over the full
+  /// cylinder (lib/swap.ts). `swapOutcome` is set at the door; DELIVERED needs COLLECTED.
+  hasSwap                Boolean                    @default(false)
+  swapOutcome            SwapOutcome?
+  emptiesCollectedAt     DateTime?
   /// The lines of a cart order (one supplier branch). Orders placed before carts have none:
   /// their single line is listingId + cylinderSize + quantity, as before.
   items                  OrderItem[]
@@ -938,11 +947,21 @@ model OrderItem {
   quantity  Int
   unitPrice Float
   lineTotal Float
+  /// A cylinder swap line: priced like a size line, but the customer returns an empty of the same size.
+  swap      Boolean     @default(false)
   createdAt DateTime    @default(now())
 
   @@index([orderId])
   @@index([listingId])
   @@map("order_items")
+}
+
+/// What happened at the door on a cylinder swap order.
+enum SwapOutcome {
+  /// The rider collected the empty cylinder(s) and handed over the full one(s).
+  COLLECTED
+  /// The customer had no empty to hand back, so nothing was handed over and the order was cancelled.
+  NOT_RETURNED
 }
 
 model AdminUser {

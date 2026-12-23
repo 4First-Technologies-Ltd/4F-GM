@@ -8,6 +8,7 @@ import { claimFleetInvite, effectiveRiderStatus } from '../lib/fleet';
 import type { Prisma } from '@prisma/client';
 import { getOrCreateSettings } from '../lib/settings';
 import { safeEqual } from '../lib/security';
+import { SWAP_EMPTY_REQUIRED, failSwapAtDoor } from '../lib/swap';
 import { isReviewer, riderJobFilter } from '../lib/reviewAccess';
 import { riderRating } from '../lib/reviews';
 import { ChatError, listMessages, messageSchema, sendMessage } from '../lib/orderChat';
@@ -180,7 +181,7 @@ router.get(
         vendor: { select: { id: true, businessName: true, businessAddress: true, phone: true } },
         branch: { select: { id: true, name: true, address: true, phone: true, lat: true, lng: true } },
         // What to collect at the pickup.
-        items: { select: { label: true, quantity: true }, orderBy: { createdAt: 'asc' } }
+        items: { select: { label: true, quantity: true, swap: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { assignedAt: 'desc' }
     });
@@ -286,6 +287,7 @@ router.get(
           supplierName: true,
           cylinderSize: true,
           quantity: true,
+          hasSwap: true,
           deliveryAddress: true,
           deliveryFee: true,
           fareMode: true,
@@ -328,6 +330,8 @@ router.get(
         deliveryAddress: o.deliveryAddress,
         cylinderSize: o.cylinderSize,
         quantity: o.quantity,
+        // A cylinder swap: the rider collects the customer's empty before handing over the full one.
+        hasSwap: o.hasSwap,
         riderPay: riderPayFor(fare, settings.riderSharePercent),
         // Open bidding (lib/deliveryNegotiation.ts). fare = what the customer offers; riders earn riderSharePercent of it.
         fare,
@@ -464,7 +468,9 @@ router.post(
 // up) → DELIVERED, which needs the PIN the customer gives them at the door.
 const orderStatusSchema = z.object({
   status: z.enum(['OUT_FOR_DELIVERY', 'DELIVERED']),
-  pin: z.string().trim().regex(/^\d{4}$/, 'The PIN is 4 digits').optional()
+  pin: z.string().trim().regex(/^\d{4}$/, 'The PIN is 4 digits').optional(),
+  /** Cylinder swap orders: the rider has the customer's empty cylinder(s) in hand (lib/swap.ts). */
+  emptiesCollected: z.boolean().optional()
 });
 
 const REQUIRED_CURRENT_STATUS = {
@@ -490,7 +496,7 @@ router.patch(
     const target = result.data.status;
     const order = await prisma.order.findFirst({
       where: { id, riderId: profile.id },
-      select: { id: true, status: true, consumerId: true, deliveryPin: true, pinLockedUntil: true, fareStatus: true }
+      select: { id: true, status: true, consumerId: true, deliveryPin: true, pinLockedUntil: true, fareStatus: true, hasSwap: true }
     });
     if (!order) return res.status(404).json({ error: 'Order not found' });
     if (target === 'OUT_FOR_DELIVERY' && order.fareStatus === 'AWAITING_TOPUP') {
@@ -501,6 +507,11 @@ router.patch(
         error: `This order can't be marked ${label(target)} while it is ${label(order.status)}`,
         code: 'INVALID_STATUS_TRANSITION'
       });
+    }
+
+    // A cylinder swap needs the empty in hand before the full cylinder is handed over (checked before the PIN, so a wrong PIN is not burned).
+    if (target === 'DELIVERED' && order.hasSwap && result.data.emptiesCollected !== true) {
+      return res.status(409).json(SWAP_EMPTY_REQUIRED);
     }
 
     const now = new Date();
@@ -540,7 +551,13 @@ router.patch(
       where: { id, riderId: profile.id, status: REQUIRED_CURRENT_STATUS[target] },
       data:
         target === 'DELIVERED'
-          ? { status: target, deliveredAt: now, pinAttempts: 0, pinLockedUntil: null }
+          ? {
+              status: target,
+              deliveredAt: now,
+              pinAttempts: 0,
+              pinLockedUntil: null,
+              ...(order.hasSwap ? { swapOutcome: 'COLLECTED' as const, emptiesCollectedAt: now } : {})
+            }
           : { status: target, pickedUpAt: now }
     });
     if (count === 0) {
@@ -555,13 +572,31 @@ router.patch(
       await notifyUsers(
         [order.consumerId],
         'Your gas is on the way',
-        `The rider has collected order ${ref}.${order.deliveryPin ? ` Have your PIN ready: ${order.deliveryPin}.` : ''}`,
+        `The rider has collected order ${ref}.${order.deliveryPin ? ` Have your PIN ready: ${order.deliveryPin}.` : ''}${order.hasSwap ? ' Have your empty cylinder ready to hand back: no empty, no swap.' : ''}`,
         id
       );
     }
 
     const updated = await prisma.order.findUnique({ where: { id } });
     return res.json({ order: updated && hidePin(updated) });
+  })
+);
+
+// The customer had no empty cylinder to hand back: nothing is handed over, the order is cancelled and refunded (lib/swap.ts).
+router.post(
+  '/orders/:id/swap-failed',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const parsed = z.object({ note: z.string().trim().max(300).optional() }).safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+    const profile = await loadApprovedRider(req, res);
+    if (!profile) return;
+    const out = await failSwapAtDoor(req.params.id, profile.id, parsed.data.note);
+    if (!out.ok) {
+      if (out.status === 404) return res.status(404).json({ error: 'Order not found' });
+      return res.status(out.status).json({ error: out.error, code: out.code ?? 'CANNOT_FAIL_SWAP' });
+    }
+    return res.json({ ok: true, order: out.order });
   })
 );
 

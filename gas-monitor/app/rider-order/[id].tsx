@@ -197,6 +197,12 @@ export default function RiderOrderDetailScreen() {
                 <Text style={s.kvLabel}>Cylinder</Text>
                 <Text style={s.kvValue}>{order.cylinderSize}</Text>
               </View>
+              {order.hasSwap && (
+                <View style={s.kvRow}>
+                  <Text style={s.kvLabel}>Swap</Text>
+                  <Text style={s.kvValue}>Collect the customer's empty cylinder</Text>
+                </View>
+              )}
               <View style={s.kvRow}>
                 <Text style={s.kvLabel}>Quantity</Text>
                 <Text style={s.kvValue}>{order.quantity}</Text>

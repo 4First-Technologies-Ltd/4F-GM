@@ -22,6 +22,8 @@ import {
   type Listing
 } from '@/lib/catalog';
 import { findListing, priceFor } from '@/lib/marketplace';
+import { baseSize, isSwapSize, orderSize, sizeChoices } from '@/lib/swap';
+import { SwapTerms } from '@/components/checkout/SwapTerms';
 import { quoteByAmount, quoteByKg, MIN_LOOSE_KG, MAX_LOOSE_KG } from '@/lib/looseOrder';
 import { SellerMark } from '@/components/marketplace/SellerMark';
 import { UseMyLocation, fareNote, useDeliveryFare, type Point } from '@/components/checkout/DeliveryLocation';
@@ -72,6 +74,8 @@ function CheckoutContent() {
   );
 
   const [size, setSize] = useState(initialSize);
+  // The customer's confirmation that they will hand back an empty cylinder (cylinder swap, lib/swap.ts).
+  const [swapOk, setSwapOk] = useState(false);
   const [quantity, setQuantity] = useState(initialQty);
   // How the customer buys: a fixed cylinder size, kilograms of gas, or a naira amount.
   const [buyMode, setBuyMode] = useState<'size' | 'kg' | 'amount'>('size');
@@ -266,7 +270,7 @@ function CheckoutContent() {
   const quoteItem = {
     ...(isVendorListing ? { listingId: item.id } : { product: 'MONITOR' as const }),
     ...(buy === 'size'
-      ? { cylinderSize: size, quantity }
+      ? { ...orderSize(size), quantity }
       : { cylinderSize: 'Loose', quantity: 1, ...(buy === 'kg' ? { looseKg: loose.kg } : { looseAmount: loose.gasCost }) }),
     ...(point ? { deliveryLat: point.lat, deliveryLng: point.lng } : {}),
     ...(placeText ? { deliveryAddress: placeText } : {}),
@@ -338,6 +342,10 @@ function CheckoutContent() {
       setPlaceError(loose.error ?? 'Enter how many kg of gas, or how much money you have.');
       return;
     }
+    if (buy === 'size' && isSwapSize(size) && !swapOk) {
+      setPlaceError('Confirm that you will hand back an empty cylinder for the swap.');
+      return;
+    }
 
     setPlacingOrder(true);
     try {
@@ -351,7 +359,7 @@ function CheckoutContent() {
           ? { listingId: item!.id }
           : { product: 'MONITOR' as const }),
         ...(buy === 'size'
-          ? { cylinderSize: size, quantity }
+          ? { ...orderSize(size), quantity }
           : {
               cylinderSize: 'Loose',
               quantity: 1,
@@ -905,7 +913,7 @@ function CheckoutContent() {
               type="submit"
               variant="primary"
               size="lg"
-              disabled={placingOrder}
+              disabled={placingOrder || (buy === 'size' && isSwapSize(size) && !swapOk)}
               className="w-full"
             >
               {placingOrder ? (
@@ -1057,14 +1065,15 @@ function CheckoutContent() {
                 onChange={(e) => setSize(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-transparent transition-colors"
               >
-                {item.sizes.map((s) => (
+                {sizeChoices(item).map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {isSwapSize(s) ? `${baseSize(s)} · swap your empty · ${formatNaira(priceFor(item, s) ?? 0)}` : s}
                   </option>
                 ))}
               </select>
             </div>
             )}
+            {buy === 'size' && isSwapSize(size) && <SwapTerms checked={swapOk} onChange={setSwapOk} />}
 
             <div>
               <label htmlFor="sum-qty" className="block text-sm font-medium text-foreground mb-2">

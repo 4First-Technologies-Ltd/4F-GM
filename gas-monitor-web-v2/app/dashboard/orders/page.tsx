@@ -104,6 +104,11 @@ function OrdersPageContent() {
                   <p className="text-muted-foreground">
                     {customerStatusLabel(o)}. Give the rider this PIN only once you have your gas.
                   </p>
+                  {o.hasSwap && (
+                    <p className="mt-1 text-xs font-medium text-primary">
+                      Cylinder swap: have your empty cylinder ready to hand to the rider. No empty, no swap.
+                    </p>
+                  )}
                 </div>
                 <p className="font-mono text-2xl font-bold tracking-[0.3em] text-primary" aria-label={`Delivery PIN ${o.deliveryPin}`}>
                   {o.deliveryPin}

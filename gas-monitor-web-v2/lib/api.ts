@@ -185,10 +185,16 @@ export interface OrderItemLine {
   quantity: number;
   unitPrice: number;
   lineTotal: number;
+  /** A cylinder swap line: the customer hands back an empty of the same size. */
+  swap?: boolean;
 }
 
 export interface Order {
   id: string;
+  /** A cylinder swap order: the rider collects the customer's empty before handing over the full cylinder. */
+  hasSwap?: boolean;
+  /** At the door: COLLECTED, or NOT_RETURNED when the customer had no empty (order cancelled, gas refunded). */
+  swapOutcome?: 'COLLECTED' | 'NOT_RETURNED' | null;
   /** Null for platform (4FG Monitor) orders, which have no supplier to rate. */
   vendorId?: string | null;
   supplierName?: string;
@@ -611,8 +617,10 @@ export interface InitializeOrderPayload {
   /** A single item: these two. A cart sends `items` instead. */
   cylinderSize?: string;
   quantity?: number;
+  /** Cylinder swap: hand back an empty of the same size (the listing must offer it). Sent with a plain cylinderSize. */
+  swap?: boolean;
   /** A cart: several listings from ONE supplier branch, one delivery (lib/cart.ts). */
-  items?: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number }[];
+  items?: { listingId: string; cylinderSize: string; quantity: number; looseKg?: number; looseAmount?: number; swap?: boolean }[];
   deliveryAddress: string;
   /** With cylinderSize "Loose" (and quantity 1): exactly one of these. */
   looseKg?: number;
@@ -1015,6 +1023,9 @@ export interface GasListing {
   unorderableSizes?: string[];
   /** Vendor can fill any quantity: customers may order by kg or by amount, not only by cylinder size. */
   sellsLoose?: boolean;
+  /** Cylinder swap: the customer hands back an empty of the same size; the discount is naira per kg off the price per kg. */
+  swapEnabled?: boolean;
+  swapDiscountPerKg?: number;
   inStock: boolean;
   /** Product photo as a public URL (null/absent = none). Set through `imageKey` on create/update. */
   imageUrl?: string | null;
@@ -1109,6 +1120,8 @@ export interface ListingPayload {
   cylinderSizes: string[];
   otherSizes?: string;
   sellsLoose?: boolean;
+  swapEnabled?: boolean;
+  swapDiscountPerKg?: number;
   inStock?: boolean;
   /** Key from `vendorApi.uploadImage('listing', file)`; null removes the photo. */
   imageKey?: string | null;
@@ -1509,12 +1522,17 @@ export const riderApi = {
   },
 
   /** DELIVERED needs the 4-digit PIN the customer gives the rider. */
-  async updateOrderStatus(id: string, status: 'OUT_FOR_DELIVERY' | 'DELIVERED', pin?: string): Promise<void> {
+  async updateOrderStatus(id: string, status: 'OUT_FOR_DELIVERY' | 'DELIVERED', pin?: string, emptiesCollected?: boolean): Promise<void> {
     await request(`/api/rider/orders/${id}`, {
       method: 'PATCH',
       auth: true,
-      body: JSON.stringify({ status, pin })
+      body: JSON.stringify({ status, pin, ...(emptiesCollected ? { emptiesCollected: true } : {}) })
     });
+  },
+
+  /** A cylinder swap where the customer has no empty to hand back: nothing is left, the order is cancelled and the gas refunded. */
+  async swapFailed(id: string, note?: string): Promise<void> {
+    await request(`/api/rider/orders/${id}/swap-failed`, { method: 'POST', auth: true, body: JSON.stringify({ note }) });
   },
 
   /** Online riders see the job pool and get job alerts. */
@@ -1573,6 +1591,8 @@ export interface RiderOffer {
 export interface RiderJob {
   id: string;
   ref: string;
+  /** A cylinder swap: collect the customer's empty cylinder before handing over the full one. */
+  hasSwap?: boolean;
   vendorName: string;
   branchName: string | null;
   pickupAddress: string;

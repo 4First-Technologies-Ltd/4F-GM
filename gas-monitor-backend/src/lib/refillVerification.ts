@@ -74,7 +74,7 @@ export async function verifyRefills(since: Date | null): Promise<{ checked: numb
     const one = lines.length === 1 && lines[0].quantity === 1;
     const label = lines[0]?.label ?? '';
     const loose = /\(loose\)/i.test(label);
-    const declaredKg = lines.length ? kgFromSize(label.replace(/\(loose\)/i, '').trim()) : null;
+    const declaredKg = lines.length ? kgFromSize(label.replace(/\((?:loose|swap)\)/i, '').trim()) : null;
 
     // The swap the monitor saw nearest the delivery (from 2 h before to 24 h after).
     const delivered = o.deliveredAt!.getTime();

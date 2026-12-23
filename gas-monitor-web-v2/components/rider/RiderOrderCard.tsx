@@ -102,6 +102,7 @@ export function RiderOrderCard({
       <div className="mt-4 flex items-center justify-between border-t border-border pt-3 text-xs font-medium text-muted-foreground">
         <span>
           {orderLabel(order)}
+          {order.hasSwap && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-primary">Swap: collect the empty</span>}
         </span>
         <span>
           {formatNaira(order.totalAmount)} · {date}

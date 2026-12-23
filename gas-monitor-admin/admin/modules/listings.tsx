@@ -78,9 +78,7 @@ export const listingsModule: ResourceConfig<ListingRow> = {
           ? l.stockQty != null
             ? `${l.stockQty} in stock`
             : 'Stock not counted'
-          : l.cylinderSizes.length
-            ? l.cylinderSizes.join(', ')
-            : l.otherSizes,
+          : (l.cylinderSizes.length ? l.cylinderSizes.join(', ') : l.otherSizes ?? '') + (l.swapEnabled ? ' · swap' : ''),
       priority: 3
     },
     { key: 'orders', header: 'Orders', accessor: (l) => l._count.orders, type: 'number', priority: 2 },

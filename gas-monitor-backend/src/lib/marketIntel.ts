@@ -108,7 +108,7 @@ export async function penetration(m: Pick<MarketModel, 'segment' | 'geoLevel' | 
 
 const gasLine = (o: { cylinderSize: string; quantity: number; items: { kind: string; label: string; quantity: number; lineTotal: number }[]; totalAmount: number; deliveryFee: number }) => {
   const lines = (o.items.length ? o.items : [{ kind: 'GAS', label: o.cylinderSize, quantity: o.quantity, lineTotal: o.totalAmount - o.deliveryFee }]).filter((l) => l.kind === 'GAS');
-  const kg = lines.reduce((s, l) => s + (kgFromSize(String(l.label).replace(/\(loose\)/i, '').trim()) ?? 0) * l.quantity, 0);
+  const kg = lines.reduce((s, l) => s + (kgFromSize(String(l.label).replace(/\((?:loose|swap)\)/i, '').trim()) ?? 0) * l.quantity, 0);
   const spend = lines.reduce((s, l) => s + l.lineTotal, 0);
   return { kg, spend, loose: lines.some((l) => /\(loose\)/i.test(l.label)) };
 };

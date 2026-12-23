@@ -120,6 +120,8 @@ export const publicSelect = {
   cylinderSizes: true,
   otherSizes: true,
   sellsLoose: true,
+  swapEnabled: true,
+  swapDiscountPerKg: true,
   inStock: true,
   imageKey: true,
   createdAt: true,
