@@ -206,6 +206,7 @@ model User {
   ownedDevices           Device[]          @relation("DeviceOwner")
   deviceMemberships      DeviceMember[]
   savedListings          SavedListing[]
+  tourProgress           TourProgress[]
   listingAlerts          ListingAlert[]
   productReviews         ProductReview[]
   serviceRequests        ServiceRequest[]
@@ -767,6 +768,43 @@ model SavedListing {
   @@map("saved_listings")
 }
 
+enum TourStatus {
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+/// How far one account got through one in-app tour (catalogue in lib/tours.ts). No personal data.
+model TourProgress {
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tourId      String
+  status      TourStatus @default(IN_PROGRESS)
+  /// Step the person was on (0-based); where they skipped from, or the last step when completed.
+  step        Int        @default(0)
+  startedAt   DateTime   @default(now())
+  completedAt DateTime?
+  updatedAt   DateTime   @updatedAt
+
+  @@id([userId, tourId])
+  @@index([tourId, status])
+  @@map("tour_progress")
+}
+
+/// Admin settings for one tour. A tour with no row uses the catalogue defaults and is on.
+model TourConfig {
+  tourId    String    @id
+  enabled   Boolean   @default(true)
+  /// Wording overrides by step position: [{ title, body } | null, ...]. null = catalogue wording.
+  steps     Json?
+  /// "Show it again to everyone": progress started before this counts as not seen.
+  restartAt DateTime?
+  updatedAt DateTime  @updatedAt
+  updatedBy String?
+
+  @@map("tour_configs")
+}
+
 model CylinderProfile {
   id              String   @id @default(uuid())
   userId          String
@@ -1280,6 +1318,8 @@ enum AuditAction {
   VENDOR_BILLING_CHANGED
   FEATURED_CHANGED
   BANNER_CHANGED
+  /// An in-app tour was switched on/off, its wording changed, restarted for everyone, or reset for one person.
+  TOUR_CHANGED
   /// Data intelligence: a full event collection was started, or figures were exported.
   DATA_COLLECTED
   DATA_EXPORTED

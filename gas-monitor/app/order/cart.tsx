@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Image, Platform, Alert, Switch,
 } from 'react-native';
@@ -40,6 +42,7 @@ const naira = (n: number) => '₦' + Math.round(n).toLocaleString();
  */
 export default function CartScreen() {
   const cart = useCart();
+  useAutoTour('consumer.cart', !!cart);
   const { addresses } = useAddresses();
   const [addressId, setAddressId] = useState<string | null>(null);
   const [providers, setProviders] = useState<PaymentProviderOption[]>([]);
@@ -124,6 +127,7 @@ export default function CartScreen() {
           <Text style={s.title}>Your cart</Text>
           {cart && <Text style={s.sub}>From {cart.supplierName} · one delivery</Text>}
         </View>
+        {cart && <ScreenHelpButton tourId="consumer.cart" />}
         {cart && (
           <TouchableOpacity onPress={() => Alert.alert('Empty your cart?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Empty', style: 'destructive', onPress: clearCart }])}>
             <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600' }}>Empty</Text>
@@ -142,7 +146,7 @@ export default function CartScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={[s.card, cardShadow, { paddingVertical: 4 }]}>
+          <TourTarget id="cart.lines" style={[s.card, cardShadow, { paddingVertical: 4 }]}>
             {cart.lines.map((l, i) => (
               <View key={`${l.listingId}:${l.size}`} style={[s.line, i > 0 && { borderTopWidth: 1, borderTopColor: C.border }]}>
                 {l.image ? <Image source={{ uri: l.image }} style={s.thumb} /> : <View style={[s.thumb, { alignItems: 'center', justifyContent: 'center', backgroundColor: C.surface }]}><IconSymbol name="cart.fill" size={18} color={C.dim} /></View>}
@@ -166,13 +170,13 @@ export default function CartScreen() {
                 <Text style={s.lineTotal}>{naira(l.unitPrice * l.quantity)}</Text>
               </View>
             ))}
-          </View>
+          </TourTarget>
 
           <TouchableOpacity onPress={() => router.replace('/order')} activeOpacity={0.7}>
             <Text style={s.link}>+ Add more from {cart.supplierName}</Text>
           </TouchableOpacity>
 
-          <View style={[s.card, cardShadow]}>
+          <TourTarget id="cart.address" style={[s.card, cardShadow]}>
             <Text style={s.section}>Deliver to</Text>
             {addresses.length === 0 ? (
               <TouchableOpacity onPress={() => router.push('/order/addresses')} activeOpacity={0.7}>
@@ -186,9 +190,9 @@ export default function CartScreen() {
                 </TouchableOpacity>
               ))
             )}
-          </View>
+          </TourTarget>
 
-          <View style={[s.card, cardShadow]}>
+          <TourTarget id="cart.offers" style={[s.card, cardShadow]}>
             <Text style={s.section}>Offers</Text>
             <TextInput style={s.input} value={promoCode} onChangeText={(t) => setPromoCode(t.toUpperCase())} placeholder="Promo code (optional)" placeholderTextColor={C.dim} autoCapitalize="characters" maxLength={30} />
             {!!quote?.promoError && !!promoCode.trim() && <Text style={{ color: C.red, fontSize: 12 }}>{quote.promoError}</Text>}
@@ -198,7 +202,7 @@ export default function CartScreen() {
                 <Switch value={useFree} onValueChange={setUseFree} trackColor={{ true: C.accent, false: C.border }} />
               </View>
             )}
-          </View>
+          </TourTarget>
 
           {providers.length > 1 && (
             <View style={[s.card, cardShadow]}>
@@ -217,23 +221,23 @@ export default function CartScreen() {
             <FareChoice key={`${fareRange.minFare}-${fareRange.maxFare}`} quote={fareRange} value={fareChoice} onChange={setFareChoice} />
           )}
 
-          <View style={[s.card, cardShadow]}>
+          <TourTarget id="cart.total" style={[s.card, cardShadow]}>
             <Row label="Items" value={naira(quote?.subtotal ?? estimate)} />
             <Row label={fareNote(quote?.delivery) ? `Delivery · ${fareNote(quote?.delivery)}` : 'Delivery'} value={quote?.freeDelivery ? 'Free' : naira(quote?.deliveryFee ?? DELIVERY_FEE)} />
             {!!quote?.promoDiscount && <Row label="Promo" value={`−${naira(quote.promoDiscount)}`} accent />}
             <View style={{ height: 1, backgroundColor: C.border, marginVertical: 6 }} />
             <Row label="Total" value={naira(total)} bold />
             {!!quoteError && <Text style={{ color: C.red, fontSize: 12, marginTop: 6 }}>{quoteError}</Text>}
-          </View>
+          </TourTarget>
 
-          <TouchableOpacity
+          <TourTarget id="cart.pay"><TouchableOpacity
             style={[s.primary, (!address || placing || !!quoteError) && { opacity: 0.55 }]}
             disabled={!address || placing || !!quoteError}
             onPress={placeOrder}
             activeOpacity={0.85}
           >
             {placing ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryText}>Place order · {naira(total)}</Text>}
-          </TouchableOpacity>
+          </TouchableOpacity></TourTarget>
           {!address && <Text style={[s.muted, { textAlign: 'center' }]}>Choose a delivery address to place your order.</Text>}
           <View style={{ height: 32 }} />
         </ScrollView>

@@ -1,4 +1,5 @@
 import React, { useState, useCallback } from 'react';
+import { ReplayTourLink } from '@/components/tour/ReplayTourLink';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   TextInput, Switch, Platform, Alert, ActivityIndicator,
@@ -370,6 +371,7 @@ export default function VendorSettingsScreen() {
         <SwitchRoleLink />
         <MyRating role="vendor" />
         <SafetyLink />
+        <ReplayTourLink tourId="vendor.home" />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink businessAccount />

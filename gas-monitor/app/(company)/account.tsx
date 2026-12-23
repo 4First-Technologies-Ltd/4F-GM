@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { ReplayTourLink } from '@/components/tour/ReplayTourLink';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -59,6 +60,7 @@ export default function CompanyAccountScreen() {
         </TouchableOpacity>
         <SwitchRoleLink />
         <SafetyLink />
+        <ReplayTourLink tourId="company.home" />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink businessAccount />

@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -42,6 +44,7 @@ const STATUS: Record<string, { text: string; color: string; bg: string }> = {
 export default function EarningsScreen() {
   const { openDrawer } = useDrawer();
   const [data, setData] = useState<VendorEarningsResponse | null>(null);
+  useAutoTour('vendor.earnings', !!data);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -80,6 +83,7 @@ export default function EarningsScreen() {
           <Text style={s.headerTitle}>Earnings</Text>
           <Text style={s.headerSub}>After commission, delivery fee excluded</Text>
         </View>
+        <ScreenHelpButton tourId="vendor.earnings" />
       </View>
 
       <ScrollView
@@ -94,27 +98,27 @@ export default function EarningsScreen() {
         )}
 
         {data && !data.payoutAccount && (
-          <TouchableOpacity style={s.notice} activeOpacity={0.8} onPress={() => router.push('/(vendor)/profile')}>
+          <TourTarget id="earnings.account"><TouchableOpacity style={s.notice} activeOpacity={0.8} onPress={() => router.push('/(vendor)/profile')}>
             <Text style={s.noticeText}>
               You have not added a payout account yet, so we cannot pay you. Tap to add your bank account on your profile.
             </Text>
-          </TouchableOpacity>
+          </TouchableOpacity></TourTarget>
         )}
         {data?.payoutAccount && (
-          <Text style={s.acct}>
+          <TourTarget id="earnings.account"><Text style={s.acct}>
             Paid to {data.payoutAccount.accountName} · {data.payoutAccount.bankName} ••••{data.payoutAccount.last4}
-          </Text>
+          </Text></TourTarget>
         )}
 
         {totals && (
           <>
-            <View style={[s.heroCard, cardShadow]}>
+            <TourTarget id="earnings.summary" style={[s.heroCard, cardShadow]}>
               <Text style={s.heroLabel}>Paid to you</Text>
               <Text style={s.heroValue}>{naira(totals.settled + totals.paidOut)}</Text>
               <Text style={s.heroCaption}>
                 from {totals.orders} delivered order{totals.orders !== 1 ? 's' : ''}
               </Text>
-            </View>
+            </TourTarget>
 
             <View style={s.statRow}>
               <View style={[s.statCard, cardShadow]}>
@@ -145,7 +149,7 @@ export default function EarningsScreen() {
 
         {data && data.earnings.length > 0 && (
           <>
-            <Text style={s.sectionTitle}>Delivered orders</Text>
+            <TourTarget id="earnings.history"><Text style={s.sectionTitle}>Delivered orders</Text></TourTarget>
             <View style={{ gap: 10 }}>
               {data.earnings.map((e) => {
                 const st = STATUS[e.status] ?? { text: e.status, color: C.muted, bg: C.accentLight };

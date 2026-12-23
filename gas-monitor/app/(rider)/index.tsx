@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from 'react';
+import { useAutoTour } from '@/components/tour/TourTarget';
+import { GettingStartedCard } from '@/components/tour/GettingStartedCard';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -24,6 +26,7 @@ const C = {
 
 /** Rider home: the job they are doing now, the online switch and the job pool. */
 export default function RiderDeliveriesScreen() {
+  useAutoTour('rider.home');
   const { orders, loading, refreshing, error, refresh, reload } = useRiderOrders({ poll: true });
   const [firstName, setFirstName] = useState('');
   const [advancingId, setAdvancingId] = useState<string | null>(null);
@@ -84,6 +87,7 @@ export default function RiderDeliveriesScreen() {
               <Text style={s.errText}>{error}</Text>
             </View>
           )}
+          <GettingStartedCard tourTargetId="rider.checklist" inset={false} />
           {active.map((item) => (
             <RiderOrderCard
               key={item.id}

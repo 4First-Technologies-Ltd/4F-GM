@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { useAutoTour } from '@/components/tour/TourTarget';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView, RefreshControl, TextInput,
   ActivityIndicator, Alert, Linking,
@@ -17,6 +18,7 @@ const C = {
 };
 
 export default function FleetScreen() {
+  useAutoTour('company.home');
   const [riders, setRiders] = useState<FleetRider[]>([]);
   const [invites, setInvites] = useState<FleetInvite[]>([]);
   const [loading, setLoading] = useState(true);

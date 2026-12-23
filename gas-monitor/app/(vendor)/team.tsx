@@ -1,4 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   ActivityIndicator, Alert, RefreshControl, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
@@ -375,6 +377,7 @@ function ActivitySection({ entries, next, onMore, loadingMore }: { entries: Team
 export default function TeamScreen() {
   const { openDrawer } = useDrawer();
   const [tab, setTab] = useState<'staff' | 'roles' | 'activity'>('staff');
+  useAutoTour('vendor.team');
   const [roles, setRoles] = useState<StaffRole[] | null>(null);
   const [catalogue, setCatalogue] = useState<PermissionInfo[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -443,14 +446,15 @@ export default function TeamScreen() {
           <Text style={s.headerTitle}>Team</Text>
           <Text style={s.headerSub}>Who helps run your business, and what they can do</Text>
         </View>
+        <ScreenHelpButton tourId="vendor.team" />
       </View>
-      <View style={s.segments}>
+      <TourTarget id="team.tabs" style={s.segments}>
         {(['staff', 'roles', 'activity'] as const).map((t) => (
           <TouchableOpacity key={t} style={[s.segment, tab === t && s.segmentOn]} onPress={() => setTab(t)}>
             <Text style={[s.segmentText, tab === t && { color: '#fff' }]}>{t === 'staff' ? 'Staff' : t === 'roles' ? 'Roles' : 'Activity'}</Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </TourTarget>
       <ScrollView
         contentContainerStyle={s.body}
         keyboardShouldPersistTaps="handled"

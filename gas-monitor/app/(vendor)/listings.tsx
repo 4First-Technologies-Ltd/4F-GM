@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   TextInput, Switch, Platform, Alert, ActivityIndicator, Image,
@@ -461,6 +463,7 @@ export default function ListingsScreen() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [view, setView] = useState<'list' | 'form'>('list');
+  useAutoTour('vendor.listings', view === 'list');
   const [editTarget, setEditTarget] = useState<GasListing | null>(null);
   const [formLoading, setFormLoading] = useState(false);
   const [formApiErr, setFormApiErr] = useState('');
@@ -606,10 +609,11 @@ export default function ListingsScreen() {
             <Text style={s.headerSub}>{listings.length} listing{listings.length !== 1 ? 's' : ''}</Text>
           )}
         </View>
+        {view === 'list' && <ScreenHelpButton tourId="vendor.listings" />}
         {view === 'list' && (
-          <TouchableOpacity style={s.addBtn} onPress={openAdd} activeOpacity={0.8}>
+          <TourTarget id="listings.add"><TouchableOpacity style={s.addBtn} onPress={openAdd} activeOpacity={0.8}>
             <IconSymbol name="plus" size={20} color="#fff" />
-          </TouchableOpacity>
+          </TouchableOpacity></TourTarget>
         )}
       </View>
 

@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
@@ -104,6 +106,7 @@ export default function RiderOrderDetailScreen() {
   }, [id]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  useAutoTour('rider.delivery', !!order);
 
   async function handleAdvance() {
     if (!order) return;
@@ -146,7 +149,7 @@ export default function RiderOrderDetailScreen() {
           <IconSymbol name="chevron.left" size={22} color={C.accent} />
         </TouchableOpacity>
         <Text style={s.headerTitle}>{order ? orderRef(order) : 'Order'}</Text>
-        <View style={{ width: 44 }} />
+        <View style={{ width: 44, alignItems: 'center' }}><ScreenHelpButton tourId="rider.delivery" /></View>
       </View>
 
       {loading ? (
@@ -170,23 +173,23 @@ export default function RiderOrderDetailScreen() {
               <TopUpWaitBanner agreedFare={order.agreedFare} dueAt={order.topUpDueAt} />
             )}
 
-            <ContactRow
+            <TourTarget id="delivery.pickup"><ContactRow
               icon="storefront.fill"
               title="Pick up from"
               name={order.branch?.name && order.branch.name !== 'Main branch' ? `${supplierLabel(order)} · ${order.branch.name}` : supplierLabel(order)}
               detail={pickup ?? undefined}
               onCall={pickupPhone ? () => callNumber(pickupPhone) : undefined}
               onMap={pickup ? () => openInMaps(pickup) : undefined}
-            />
+            /></TourTarget>
 
-            <ContactRow
+            <TourTarget id="delivery.dropoff"><ContactRow
               icon="person.fill"
               title="Deliver to"
               name={order.consumer.name}
               detail={order.deliveryAddress}
               onCall={order.consumer.phone ? () => callNumber(order.consumer.phone) : undefined}
               onMap={() => openInMaps(order.deliveryAddress)}
-            />
+            /></TourTarget>
 
             <View style={[s.card, cardShadow]}>
               <Text style={s.cardTitle}>Order</Text>
@@ -204,11 +207,11 @@ export default function RiderOrderDetailScreen() {
               </View>
               <Text style={s.note}>Paid online — no cash to collect.</Text>
             </View>
-            <OrderChat orderId={order.id} side="RIDER" />
+            <TourTarget id="delivery.chat"><OrderChat orderId={order.id} side="RIDER" /></TourTarget>
           </ScrollView>
 
           {action && (
-            <View style={s.footer}>
+            <TourTarget id="delivery.cta" style={s.footer}>
               {!(order.fareStatus === 'AWAITING_TOPUP' && order.status === 'ACCEPTED') && (
                 <TouchableOpacity
                   style={[s.primaryBtn, advancing && { opacity: 0.7 }]}
@@ -226,7 +229,7 @@ export default function RiderOrderDetailScreen() {
                   <Text style={{ color: C.muted, fontSize: 13, fontWeight: '600', textDecorationLine: 'underline' }}>Give job back</Text>
                 </TouchableOpacity>
               )}
-            </View>
+            </TourTarget>
           )}
         </>
       )}

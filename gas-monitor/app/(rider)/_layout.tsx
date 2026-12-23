@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
 
+import { tourTab } from '@/components/tour/TourTarget';
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 
@@ -38,6 +39,7 @@ export default function RiderLayout() {
         name="history"
         options={{
           title: 'History',
+          tabBarButton: tourTab('rider.tab.history'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="clock.fill" color={color} />,
         }}
       />
@@ -45,6 +47,7 @@ export default function RiderLayout() {
         name="earnings"
         options={{
           title: 'Earnings',
+          tabBarButton: tourTab('rider.tab.earnings'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="tag.fill" color={color} />,
         }}
       />
@@ -52,6 +55,7 @@ export default function RiderLayout() {
         name="profile"
         options={{
           title: 'Profile',
+          tabBarButton: tourTab('rider.tab.profile'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="person.fill" color={color} />,
         }}
       />

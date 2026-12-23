@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import React from 'react';
 
+import { tourTab } from '@/components/tour/TourTarget';
 import { HapticTab } from '@/components/haptic-tab';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { useVendorAccess } from '@/lib/vendorAccess';
@@ -38,6 +39,7 @@ export default function ManagerLayout() {
         name="index"
         options={{
           title: 'Home',
+          tabBarButton: tourTab('manager.tab.home'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="tray.fill" color={color} />,
         }}
       />
@@ -45,6 +47,7 @@ export default function ManagerLayout() {
         name="stock"
         options={{
           title: 'Products',
+          tabBarButton: tourTab('manager.tab.stock'),
           href: showProducts ? undefined : null,
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="list.bullet" color={color} />,
         }}
@@ -53,6 +56,7 @@ export default function ManagerLayout() {
         name="support"
         options={{
           title: 'Support',
+          tabBarButton: tourTab('manager.tab.support'),
           href: showSupport ? undefined : null,
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="envelope.fill" color={color} />,
         }}
@@ -61,6 +65,7 @@ export default function ManagerLayout() {
         name="account"
         options={{
           title: 'Account',
+          tabBarButton: tourTab('manager.tab.account'),
           tabBarIcon: ({ color }) => <IconSymbol size={24} name="person.fill" color={color} />,
         }}
       />

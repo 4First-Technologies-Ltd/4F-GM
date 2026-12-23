@@ -13,6 +13,7 @@ import { UpdateGate } from '@/components/update-gate';
 import { PushRegistrar } from '@/components/push-registrar';
 import { onSessionExpired } from '@/lib/api';
 import { LocationProvider } from '@/lib/location';
+import { TourProvider } from '@/components/tour/TourProvider';
 import { LocationPrompt } from '@/components/location-prompt';
 
 /** Screens a signed-out user can be on: a session ending there needs no redirect. */

@@ -1,4 +1,5 @@
 import React, { useCallback, useState } from 'react';
+import { ReplayTourLink } from '@/components/tour/ReplayTourLink';
 import {
   View, Text, ScrollView, StyleSheet, Platform, Switch, TouchableOpacity, Alert, ActivityIndicator,
 } from 'react-native';
@@ -190,6 +191,7 @@ export default function SettingsScreen() {
 
         <AboutYouLink />
         <SafetyLink />
+        <ReplayTourLink tourId="consumer.home" />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink />

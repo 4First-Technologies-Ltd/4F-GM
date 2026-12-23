@@ -1,4 +1,6 @@
 import React, { useState, useCallback } from 'react';
+import { TourTarget, useAutoTour } from '@/components/tour/TourTarget';
+import { ScreenHelpButton } from '@/components/tour/ScreenHelpButton';
 import {
   View, Text, StyleSheet, TouchableOpacity, ScrollView,
   TextInput, Platform, Alert, ActivityIndicator, Switch,
@@ -150,6 +152,7 @@ export default function BranchesScreen() {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [max, setMax] = useState(1);
   const [loading, setLoading] = useState(true);
+  useAutoTour('vendor.branches', !loading);
   const [loadErr, setLoadErr] = useState('');
 
   // `null` = form closed, 'new' = adding, otherwise the id being edited.
@@ -301,15 +304,16 @@ export default function BranchesScreen() {
           <Text style={s.headerTitle}>Branches</Text>
           <Text style={s.headerSub}>{activeCount} of {max} open on your plan</Text>
         </View>
+        {editing === null && <ScreenHelpButton tourId="vendor.branches" />}
         {editing === null && (
-          <TouchableOpacity
+          <TourTarget id="branches.add"><TouchableOpacity
             style={[s.addBtn, atLimit && { opacity: 0.4 }]}
             onPress={openNew}
             disabled={atLimit}
             activeOpacity={0.8}
           >
             <IconSymbol name="plus" size={18} color="#fff" />
-          </TouchableOpacity>
+          </TouchableOpacity></TourTarget>
         )}
       </View>
 
