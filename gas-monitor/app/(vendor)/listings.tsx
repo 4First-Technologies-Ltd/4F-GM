@@ -63,6 +63,10 @@ interface ListingForm {
   otherSizes: string;
   /** Can fill any quantity, so customers may order by kg or by amount. */
   sellsLoose: boolean;
+  /** Cylinder swap: the customer hands back an empty of the same size (your own cylinder, no deposit). */
+  swapEnabled: boolean;
+  /** Naira per kg off your price for a swap; empty = no discount. */
+  swapDiscount: string;
   inStock: boolean;
   /** Uploaded photo key to save. undefined = leave the photo as it is, null = remove it. */
   imageKey?: string | null;
@@ -71,7 +75,7 @@ interface ListingForm {
 }
 
 function emptyForm(): ListingForm {
-  return { branchId: '', branchIds: [], applyToCopies: false, gasType: 'COOKING', customName: '', pricePerKg: '', cylinderSizes: [], otherSizes: '', sellsLoose: false, inStock: true, imagePreview: null };
+  return { branchId: '', branchIds: [], applyToCopies: false, gasType: 'COOKING', customName: '', pricePerKg: '', cylinderSizes: [], otherSizes: '', sellsLoose: false, swapEnabled: false, swapDiscount: '', inStock: true, imagePreview: null };
 }
 
 // ── Listing card ──────────────────────────────────────────────────────────────
@@ -124,6 +128,7 @@ function ListingCard({
       <Text style={lc.price}>₦{listing.pricePerKg.toLocaleString()} / kg</Text>
       )}
       {listing.sellsLoose ? <Text style={{ color: C.muted, fontSize: 12 }}>Sold loose by kg or amount</Text> : null}
+      {listing.swapEnabled ? <Text style={{ color: C.muted, fontSize: 12 }}>Cylinder swap offered</Text> : null}
 
       <View style={lc.sizesRow}>
         {listing.cylinderSizes.map((sz) => (
@@ -230,6 +235,12 @@ function ListingFormView({
       errs.cylinderSizes = 'Add a cylinder size, or turn on loose gas below';
     if (form.gasType === 'OTHER' && !form.customName.trim())
       errs.customName = 'Enter a name for this gas type';
+    if (form.swapEnabled) {
+      const d = form.swapDiscount.trim() === '' ? 0 : Number(form.swapDiscount);
+      if (form.cylinderSizes.length === 0) errs.swap = 'Add a cylinder size to offer swaps: a swap is for a whole cylinder';
+      else if (!Number.isFinite(d) || d < 0) errs.swap = 'The swap discount must be zero or more';
+      else if (d >= Number(form.pricePerKg)) errs.swap = 'The swap discount must be less than the price per kg';
+    }
     if (!isEdit && branches.length > 1 && form.branchIds.length === 0)
       errs.branchIds = 'Choose at least one branch';
     setErrors(errs);
@@ -421,6 +432,34 @@ function ListingFormView({
       </View>
 
       <View style={f.stockRow}>
+        <View style={{ flex: 1, paddingRight: 12 }}>
+          <Text style={f.label}>I offer cylinder swap</Text>
+          <Text style={{ color: C.muted, fontSize: 12, marginTop: 2 }}>
+            Customers hand back an empty cylinder of the same size and brand and get a full one. No deposit: the rider collects the empty at the door, and if the customer has none the order is cancelled and the gas refunded.
+          </Text>
+        </View>
+        <Switch
+          value={form.swapEnabled}
+          onValueChange={(v) => set('swapEnabled', v)}
+          trackColor={{ false: C.border, true: C.accent }}
+          thumbColor="#fff"
+        />
+      </View>
+      {form.swapEnabled && (
+        <View style={f.field}>
+          <Text style={f.label}>Swap discount (₦ per kg off, optional)</Text>
+          <TextInput
+            style={[f.input, !!errors.swap && f.inputError]}
+            value={form.swapDiscount}
+            onChangeText={(t) => set('swapDiscount', t)}
+            placeholder="0"
+            keyboardType="decimal-pad"
+          />
+          {!!errors.swap && <Text style={f.error}>{errors.swap}</Text>}
+        </View>
+      )}
+
+      <View style={f.stockRow}>
         <Text style={f.label}>In Stock</Text>
         <Switch
           value={form.inStock}
@@ -500,6 +539,8 @@ export default function ListingsScreen() {
         pricePerKg: Number(form.pricePerKg),
         cylinderSizes: form.cylinderSizes,
         sellsLoose: form.sellsLoose,
+        swapEnabled: form.swapEnabled,
+        ...(form.swapEnabled ? { swapDiscountPerKg: form.swapDiscount.trim() === '' ? 0 : Number(form.swapDiscount) } : {}),
         inStock: form.inStock,
         ...(form.imageKey !== undefined ? { imageKey: form.imageKey } : {}),
       };
@@ -585,6 +626,8 @@ export default function ListingsScreen() {
         cylinderSizes: tidySizes(editTarget.cylinderSizes),
         otherSizes: editTarget.otherSizes ?? '',
         sellsLoose: editTarget.sellsLoose ?? false,
+        swapEnabled: editTarget.swapEnabled ?? false,
+        swapDiscount: editTarget.swapDiscountPerKg ? String(editTarget.swapDiscountPerKg) : '',
         inStock: editTarget.inStock,
         imagePreview: editTarget.imageUrl ?? null,
       }

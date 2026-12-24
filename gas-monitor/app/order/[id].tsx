@@ -282,6 +282,11 @@ export default function OrderDetailScreen() {
             <Text style={[s.supplierAddr, { textAlign: 'center', marginTop: 6 }]}>
               Give this PIN to the rider only once you have your gas.
             </Text>
+            {order.hasSwap && (
+              <Text style={[s.supplierAddr, { textAlign: 'center', marginTop: 6, color: C.accent, fontWeight: '700' }]}>
+                Cylinder swap: have your empty cylinder ready to hand to the rider. No empty, no swap.
+              </Text>
+            )}
           </Section></TourTarget>
         )}
 

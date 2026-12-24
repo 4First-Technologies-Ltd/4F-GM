@@ -34,7 +34,7 @@ export function nextRiderAction(status: OrderStatus) {
       to: 'OUT_FOR_DELIVERY' as const,
       label: 'Picked up, start delivery',
       confirmTitle: 'Have you collected the gas?',
-      confirmBody: 'This tells the customer their order is on the way.'
+      confirmBody: 'This tells the customer their order is on the way. For a cylinder swap they are told to have their empty ready.'
     };
   }
   if (status === 'OUT_FOR_DELIVERY') {

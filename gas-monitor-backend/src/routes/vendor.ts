@@ -30,6 +30,7 @@ import { rcNumberSchema } from '../lib/rcNumber';
 import { checkOwnImageKey, withImage, withLogo } from '../lib/images';
 import { applyToCopies, branchesForNewListing, deleteListingImageIfUnused, newCopyGroup } from '../lib/listingCopies';
 import { sizesForWrite, withVendorSizes } from '../lib/cylinderSizes';
+import { swapSetupProblem } from '../lib/swap';
 import { planLimitsFor } from '../lib/subscriptions';
 import { createAccessory, updateAccessory } from './vendorAccessories';
 import { documentUploadLimiter } from '../lib/security';
@@ -516,6 +517,8 @@ router.post(
     if ((sizes.cylinderSizes ?? []).length === 0 && !result.data.sellsLoose) {
       return res.status(400).json({ error: 'Add at least one cylinder size, or sell loose gas by kg' });
     }
+    const swapProblem = swapSetupProblem(result.data.swapEnabled, result.data.swapDiscountPerKg, result.data.pricePerKg, sizes.cylinderSizes ?? []);
+    if (swapProblem) return res.status(400).json({ error: swapProblem });
 
     const { branchId: _branch, ...rest } = result.data;
     const listingData = { ...rest, ...sizes };
@@ -585,6 +588,13 @@ router.patch(
     if (sizes.length === 0 && !loose) {
       return res.status(400).json({ error: 'Add at least one cylinder size, or sell loose gas by kg' });
     }
+    const swapProblem = swapSetupProblem(
+      data.swapEnabled ?? exists.swapEnabled,
+      data.swapDiscountPerKg ?? exists.swapDiscountPerKg,
+      data.pricePerKg ?? exists.pricePerKg,
+      sizes
+    );
+    if (swapProblem) return res.status(400).json({ error: swapProblem });
 
     const listing = await prisma.gasListing.update({ where: { id }, data });
     // "Apply to all branches": the same change on the other copies, never their branch or stock.
@@ -634,7 +644,7 @@ router.get(
         listing: true,
         rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
         branch: { select: { id: true, name: true } },
-        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true }, orderBy: { createdAt: 'asc' } }
       },
       orderBy: { createdAt: 'desc' }
     });

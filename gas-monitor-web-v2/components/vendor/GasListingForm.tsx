@@ -52,6 +52,9 @@ export function GasListingForm({
   const [pricePerKg, setPricePerKg] = useState(existing ? String(existing.pricePerKg) : '');
   const [sizes, setSizes] = useState<string[]>(existing ? tidySizes(existing.cylinderSizes) : []);
   const [sellsLoose, setSellsLoose] = useState(existing?.sellsLoose ?? false);
+  // Cylinder swap: the customer hands back an empty of the same size (your own cylinder, no deposit).
+  const [swapEnabled, setSwapEnabled] = useState(existing?.swapEnabled ?? false);
+  const [swapDiscount, setSwapDiscount] = useState(existing?.swapDiscountPerKg ? String(existing.swapDiscountPerKg) : '');
   const [imageKey, setImageKey] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [everywhere, setEverywhere] = useState(false);
@@ -65,6 +68,12 @@ export function GasListingForm({
     if (!Number.isFinite(price) || price <= 0) return setError('Enter a price per kg greater than zero.');
     if (sizes.length === 0 && !sellsLoose) return setError('Add at least one cylinder size, or turn on loose gas.');
     if (!existing && branches.length > 1 && branchIds.length === 0) return setError('Choose at least one branch.');
+    const discount = swapDiscount.trim() === '' ? 0 : Number(swapDiscount);
+    if (swapEnabled) {
+      if (sizes.length === 0) return setError('Add at least one cylinder size to offer swaps: a swap is for a whole cylinder.');
+      if (!Number.isFinite(discount) || discount < 0) return setError('The swap discount must be zero or more.');
+      if (discount >= price) return setError('The swap discount must be less than the price per kg.');
+    }
 
     setSaving(true);
     try {
@@ -76,6 +85,7 @@ export function GasListingForm({
           pricePerKg: price,
           cylinderSizes: sizes,
           sellsLoose,
+          ...(swapEnabled ? { swapEnabled: true, swapDiscountPerKg: discount } : {}),
           ...(imageKey ? { imageKey } : {})
         });
         onSaved(created, false);
@@ -88,6 +98,8 @@ export function GasListingForm({
         if (customName.trim() !== (existing.customName ?? '')) changes.customName = customName.trim();
         if (sizes.join('|') !== tidySizes(existing.cylinderSizes).join('|')) changes.cylinderSizes = sizes;
         if (sellsLoose !== (existing.sellsLoose ?? false)) changes.sellsLoose = sellsLoose;
+        if (swapEnabled !== (existing.swapEnabled ?? false)) changes.swapEnabled = swapEnabled;
+        if (swapEnabled && discount !== (existing.swapDiscountPerKg ?? 0)) changes.swapDiscountPerKg = discount;
       }
       if (canPrice && price !== existing.pricePerKg) changes.pricePerKg = price;
       if (Object.keys(changes).length === 0) {
@@ -173,6 +185,37 @@ export function GasListingForm({
           </span>
         </span>
       </label>
+
+      <div className="rounded-lg border border-border p-3">
+        <label className="flex cursor-pointer items-start gap-3">
+          <input type="checkbox" checked={swapEnabled} disabled={!canDetails} onChange={(e) => setSwapEnabled(e.target.checked)} className="mt-1 h-4 w-4" />
+          <span>
+            <span className="block text-sm font-medium text-foreground">I offer cylinder swap</span>
+            <span className="mt-1 block text-xs text-muted-foreground">
+              Customers hand back an empty cylinder of the same size and brand and get a full one. No deposit: the rider collects the empty at the door,
+              and if the customer has none the order is cancelled and the gas refunded. Applies to each of your cylinder sizes.
+            </span>
+          </span>
+        </label>
+        {swapEnabled && (
+          <label className="mt-3 block text-sm">
+            <span className="mb-1 block font-medium">Swap discount (₦ per kg off your price, optional)</span>
+            <input
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              inputMode="decimal"
+              value={swapDiscount}
+              disabled={!canDetails}
+              onChange={(e) => setSwapDiscount(e.target.value)}
+              placeholder="0"
+            />
+            {Number(pricePerKg) > 0 && Number(swapDiscount || 0) < Number(pricePerKg) && (
+              <span className="mt-1 block text-xs text-muted-foreground">
+                Customers pay ₦{Math.max(0, Number(pricePerKg) - Number(swapDiscount || 0)).toLocaleString('en-NG')}/kg for a swap.
+              </span>
+            )}
+          </label>
+        )}
+      </div>
 
       {!existing && (
         <div>

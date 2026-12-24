@@ -70,6 +70,7 @@ export function RiderOrderCard({
       <View style={s.metaRow}>
         <Text style={s.metaText}>
           {orderLabel(order)}
+          {order.hasSwap ? ' · swap: collect the empty' : ''}
         </Text>
         <Text style={s.metaText}>{fmtNaira(order.totalAmount)} · {date}</Text>
       </View>

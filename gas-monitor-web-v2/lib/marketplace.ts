@@ -18,6 +18,7 @@ import {
   type Listing
 } from './catalog';
 import { NIGERIAN_STATES } from './nigeria';
+import { isSwapSize, swapPricePerKg } from './swap';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:9000';
 
@@ -47,6 +48,9 @@ export interface PublicListing {
   otherSizes: string | null;
   /** Vendor can fill any quantity, so customers may order by kg or by amount. */
   sellsLoose?: boolean;
+  /** Cylinder swap offered on this listing (lib/swap.ts), and the naira per kg it takes off. */
+  swapEnabled?: boolean;
+  swapDiscountPerKg?: number;
   inStock: boolean;
   /** Product photo (public URL), if the vendor added one. */
   imageUrl?: string | null;
@@ -112,6 +116,8 @@ export function kgOf(size: string): number | null {
 /** Unit price for a size. Vendor listings are priced per kg; others are flat. */
 export function priceFor(listing: Listing, size: string): number | undefined {
   const kg = kgOf(size);
+  // A swap ("12.5 kg (swap)") is the per-kg price less the supplier's swap discount.
+  if (listing.pricePerKg != null && isSwapSize(size)) return Math.round(swapPricePerKg(listing) * (kg ?? 1));
   // A listing with no weight sizes is sold per kg ("Per kg" size, qty = kg).
   if (listing.pricePerKg != null) return Math.round(listing.pricePerKg * (kg ?? 1));
   return listing.price;
@@ -180,6 +186,8 @@ export function toCatalogListing(l: PublicListing): Listing {
     // A loose-only listing has no fixed sizes: it is bought by weight or amount.
     sizes: sizes.length > 0 ? sizes : l.sellsLoose ? [] : [PER_KG_SIZE],
     sellsLoose: l.sellsLoose ?? false,
+    swapEnabled: l.swapEnabled ?? false,
+    swapDiscountPerKg: l.swapDiscountPerKg ?? 0,
     location: address,
     state,
     city,

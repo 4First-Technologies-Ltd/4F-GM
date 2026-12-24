@@ -3,6 +3,7 @@
 import { track } from './analytics';
 import { useSyncExternalStore } from 'react';
 import type { Listing } from './catalog';
+import { isSwapSize, orderSize } from './swap';
 
 /**
  * The shopping cart, kept in this browser (localStorage). One supplier branch per cart: one
@@ -85,6 +86,9 @@ export function useCart(): Cart | null {
 
 export const supplierKeyOf = (l: Listing) => l.branchId ?? l.vendorId ?? l.vendor;
 
+/** Whether any line is a cylinder swap (the customer must hand back an empty). */
+export const cartHasSwap = (cart: Cart | null) => !!cart?.lines.some((l) => isSwapSize(l.size));
+
 export function cartCount(cart: Cart | null): number {
   return cart ? cart.lines.reduce((t, l) => t + l.quantity, 0) : 0;
 }
@@ -150,5 +154,5 @@ export function clearCart() {
 
 /** What checkout sends: the server prices every line again. */
 export function cartItems(cart: Cart) {
-  return cart.lines.map((l) => ({ listingId: l.listingId, cylinderSize: l.size, quantity: l.quantity }));
+  return cart.lines.map((l) => ({ listingId: l.listingId, ...orderSize(l.size), quantity: l.quantity }));
 }

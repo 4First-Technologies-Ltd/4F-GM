@@ -7,7 +7,8 @@ import { SiteHeader } from '@/components/site/SiteHeader';
 import { Button, ButtonLink } from '@/components/motion/button/base';
 import { useAuth } from '@/lib/auth-context';
 import { ordersApi, type InitializeOrderResult, type OrderQuote, type PaymentProviderOption } from '@/lib/api';
-import { cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
+import { cartHasSwap, cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
+import { SwapTerms } from '@/components/checkout/SwapTerms';
 import { DELIVERY_FEE } from '@/lib/catalog';
 import { formatNaira } from '@/lib/format';
 import { UseMyLocation, fareNote, type Point } from '@/components/checkout/DeliveryLocation';
@@ -32,6 +33,7 @@ export default function CartPage() {
   const [provider, setProvider] = useState('');
   const [promoCode, setPromoCode] = useState('');
   const [useFree, setUseFree] = useState(false);
+  const [swapOk, setSwapOk] = useState(false);
   const [quote, setQuote] = useState<OrderQuote | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   // Open bidding (only while switched on): the fare offered to riders, or "riders name their price".
@@ -99,6 +101,7 @@ export default function CartPage() {
     if (!cart) return;
     setError(null);
     if (address.trim().length < 5) return setError('Enter the delivery address.');
+    if (cartHasSwap(cart) && !swapOk) return setError('Confirm that you will hand back an empty cylinder for the swap.');
     setPlacing(true);
     try {
       const deliveryAddress = `${address.trim()}, ${area}${phone.trim() ? ` · Tel: ${phone.trim()}` : ''}${notes.trim() ? ` · Note: ${notes.trim()}` : ''}`;
@@ -346,6 +349,7 @@ export default function CartPage() {
                       <input type="checkbox" checked={useFree} onChange={(e) => setUseFree(e.target.checked)} /> Use a free delivery ({quote!.freeDeliveryCredits} left)
                     </label>
                   )}
+                  {cartHasSwap(cart) && <SwapTerms checked={swapOk} onChange={setSwapOk} />}
                   {providers.length > 1 && (
                     <fieldset className="text-sm">
                       <legend className="mb-1 font-medium">Pay with</legend>
@@ -365,7 +369,7 @@ export default function CartPage() {
                       <div>{error}</div>
                     </div>
                   )}
-                  <Button type="submit" variant="primary" size="lg" className="w-full" disabled={placing || !!quoteError}>
+                  <Button type="submit" variant="primary" size="lg" className="w-full" disabled={placing || !!quoteError || (cartHasSwap(cart) && !swapOk)}>
                     {placing ? 'Starting payment…' : `Place order · ${formatNaira(total)}`}
                   </Button>
                   <p className="text-xs text-muted-foreground">Payment is held until the delivery is confirmed with your PIN.</p>

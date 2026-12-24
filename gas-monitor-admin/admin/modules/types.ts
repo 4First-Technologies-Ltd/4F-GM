@@ -144,7 +144,11 @@ export interface OrderRow {
   cylinderSize: string;
   quantity: number;
   /** Cart lines (detail view only; absent on orders from before carts). */
-  items?: { id: string; kind: 'GAS' | 'ACCESSORY'; label: string; quantity: number; unitPrice: number; lineTotal: number }[];
+  items?: { id: string; kind: 'GAS' | 'ACCESSORY'; label: string; quantity: number; unitPrice: number; lineTotal: number; swap?: boolean }[];
+  /** Cylinder swap: the rider collects the customer's empty at the door. Outcome COLLECTED, or NOT_RETURNED (cancelled, gas refunded). */
+  hasSwap?: boolean;
+  swapOutcome?: 'COLLECTED' | 'NOT_RETURNED' | null;
+  emptiesCollectedAt?: string | null;
   totalAmount: number;
   deliveryAddress: string;
   status: OrderStatus;
@@ -215,6 +219,9 @@ export interface RiderRow {
 
 export interface ListingRow {
   id: string;
+  /** Cylinder swap offered (the customer hands back an empty of the same size), and the naira per kg it takes off. */
+  swapEnabled?: boolean;
+  swapDiscountPerKg?: number;
   /** GAS (per kg) or ACCESSORY (fixed price). */
   kind?: 'GAS' | 'ACCESSORY';
   title?: string | null;

@@ -59,7 +59,7 @@ router.get(
         // The customer's product ratings on this order (accessories).
         productReviews: { select: { listingId: true, rating: true, comment: true, createdAt: true } },
         // Cart lines (empty for orders placed before carts).
-        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     return res.json({ orders });
@@ -90,7 +90,7 @@ router.get(
         // The customer's product ratings on this order (accessories).
         productReviews: { select: { listingId: true, rating: true, comment: true, createdAt: true } },
         // Cart lines (empty for orders placed before carts).
-        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true }, orderBy: { createdAt: 'asc' } }
+        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true }, orderBy: { createdAt: 'asc' } }
       }
     });
     if (!order) {
@@ -194,6 +194,8 @@ const orderItemShape = {
   /** With cylinderSize "Loose": how much gas, by weight (kg) or by money (naira). Exactly one. */
   looseKg: z.number().positive().optional(),
   looseAmount: z.number().int().positive().optional(),
+  /** A cylinder swap: hand back an empty of the same size, get a full one (listing must offer it). */
+  swap: z.boolean().optional(),
   quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY, `You can order at most ${MAX_ORDER_QUANTITY} at a time`).optional(),
   /** A cart: several listings from ONE supplier branch, one delivery (lib/pricing.ts priceCart). */
   items: z
@@ -203,7 +205,8 @@ const orderItemShape = {
         cylinderSize: z.string().min(1),
         quantity: z.number().int().min(1).max(MAX_ORDER_QUANTITY, `You can order at most ${MAX_ORDER_QUANTITY} of an item`),
         looseKg: z.number().positive().optional(),
-        looseAmount: z.number().int().positive().optional()
+        looseAmount: z.number().int().positive().optional(),
+        swap: z.boolean().optional()
       })
     )
     .min(1, 'Your cart is empty')
@@ -238,7 +241,9 @@ function checkOrderItem(item: OrderItem, ctx: z.RefinementCtx) {
     ctx.addIssue({ code: 'custom', message: 'cylinderSize and quantity are required' });
     return;
   }
-  if (item.listingId && item.product) {
+  if (item.swap && !item.listingId) {
+    ctx.addIssue({ code: 'custom', message: 'A cylinder swap is ordered from a supplier listing' });
+  } else if (item.listingId && item.product) {
     ctx.addIssue({ code: 'custom', message: 'Order either a listing or a product, not both' });
   } else if (!item.listingId && !item.product) {
     // Client-priced orders let a modified app pay any amount it likes. Kept only
@@ -295,7 +300,8 @@ async function priceGoods(item: OrderItem, buyerEmail: string): Promise<PricedOr
       cylinderSize,
       quantity,
       { kg: item.looseKg, amount: item.looseAmount },
-      isReviewerEmail(buyerEmail)
+      isReviewerEmail(buyerEmail),
+      !!item.swap
     );
   }
   if (item.product) return pricePlatformOrder(item.product, cylinderSize, quantity);
@@ -471,6 +477,7 @@ router.post(
             deliveryFee: priced.deliveryFee ?? 0,
             discountAmount: discounted?.discountAmount ?? 0,
             freeDeliveryUsed,
+            hasSwap: lines.some((l) => l.swap),
             deliveryAddress,
             ...deliveryColumns(priced, result.data, { bidding, guest: false }),
             deliveryPin: newDeliveryPin(),
@@ -631,6 +638,7 @@ router.post(
         quantity,
         totalAmount,
         deliveryFee: priced.deliveryFee ?? 0,
+        hasSwap: lines.some((l) => l.swap),
         deliveryAddress,
         ...deliveryColumns(priced, result.data, { bidding: await biddingOn(priced), guest: true }),
         deliveryPin: newDeliveryPin(),

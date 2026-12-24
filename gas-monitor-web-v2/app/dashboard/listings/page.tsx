@@ -331,6 +331,7 @@ export default function ListingsPage() {
                           {formatNaira(listing.pricePerKg)}/kg
                           {listing.cylinderSizes.length > 0 ? ` · ${listing.cylinderSizes.join(', ')}` : ''}
                           {listing.sellsLoose ? ' · sold loose by kg or amount' : ''}
+                          {listing.swapEnabled ? ' · cylinder swap' : ''}
                         </p>
                         {(listing.unorderableSizes?.length ?? 0) > 0 && (
                           <p className="text-xs text-amber-700">

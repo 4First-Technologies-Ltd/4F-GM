@@ -12,6 +12,10 @@ export const listingSchema = z.object({
   cylinderSizes: cylinderSizesSchema.default([]),
   // Can fill any quantity: customers may order by kg or by amount, not only by cylinder size.
   sellsLoose: z.boolean().optional().default(false),
+  // Cylinder swap: the customer hands back an empty of the same size (the vendor's own, no deposit) and gets a full one.
+  swapEnabled: z.boolean().optional().default(false),
+  // Naira per kg taken off the price per kg for a swap (0 = same price). Must stay below the price per kg.
+  swapDiscountPerKg: z.number().min(0, 'The swap discount cannot be negative').max(1_000_000).optional().default(0),
   // Older app builds' free text: weights join cylinderSizes on save, anything else stays a note.
   otherSizes: z.string().max(300).nullable().optional(),
   inStock: z.boolean().optional().default(true),
@@ -23,4 +27,4 @@ export const listingSchema = z.object({
  * Partial update. Zod 4 applies `.default()` inside `.partial()`, which would reset `inStock` to true
  * whenever a vendor edits anything else, so the patch schema redeclares it without the default.
  */
-export const listingPatchSchema = listingSchema.partial().extend({ inStock: z.boolean().optional(), sellsLoose: z.boolean().optional(), cylinderSizes: cylinderSizesSchema.optional() });
+export const listingPatchSchema = listingSchema.partial().extend({ inStock: z.boolean().optional(), sellsLoose: z.boolean().optional(), swapEnabled: z.boolean().optional(), swapDiscountPerKg: z.number().min(0, 'The swap discount cannot be negative').max(1_000_000).optional(), cylinderSizes: cylinderSizesSchema.optional() });

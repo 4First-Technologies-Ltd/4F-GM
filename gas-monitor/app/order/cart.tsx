@@ -10,7 +10,8 @@ import { router } from 'expo-router';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/fare-choice';
 import { deliveryTo, fareNote, ordersApi, type OrderQuote, type PaymentProviderOption } from '@/lib/api';
-import { cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
+import { cartHasSwap, cartItems, cartSubtotal, clearCart, removeLine, setLineQuantity, useCart } from '@/lib/cart';
+import { SwapTerms } from '@/components/swap-terms';
 import { useAddresses } from '@/hooks/use-addresses';
 
 const C = {
@@ -45,6 +46,8 @@ export default function CartScreen() {
   useAutoTour('consumer.cart', !!cart);
   const { addresses } = useAddresses();
   const [addressId, setAddressId] = useState<string | null>(null);
+  // Cylinder swap lines: the customer confirms they will hand back an empty (lib/swap.ts).
+  const [swapOk, setSwapOk] = useState(false);
   const [providers, setProviders] = useState<PaymentProviderOption[]>([]);
   const [provider, setProvider] = useState('');
   const [promoCode, setPromoCode] = useState('');
@@ -86,6 +89,10 @@ export default function CartScreen() {
 
   async function placeOrder() {
     if (!cart || !address) return;
+    if (cartHasSwap(cart) && !swapOk) {
+      Alert.alert('Cylinder swap', 'Confirm that you will hand back an empty cylinder for the swap.');
+      return;
+    }
     setPlacing(true);
     try {
       const result = await ordersApi.initialize({
@@ -217,6 +224,12 @@ export default function CartScreen() {
             </View>
           )}
 
+          {cartHasSwap(cart) && (
+            <View style={[s.card, cardShadow]}>
+              <SwapTerms checked={swapOk} onChange={setSwapOk} />
+            </View>
+          )}
+
           {fareRange && (
             <FareChoice key={`${fareRange.minFare}-${fareRange.maxFare}`} quote={fareRange} value={fareChoice} onChange={setFareChoice} />
           )}
@@ -231,8 +244,8 @@ export default function CartScreen() {
           </TourTarget>
 
           <TourTarget id="cart.pay"><TouchableOpacity
-            style={[s.primary, (!address || placing || !!quoteError) && { opacity: 0.55 }]}
-            disabled={!address || placing || !!quoteError}
+            style={[s.primary, (!address || placing || !!quoteError || (cartHasSwap(cart) && !swapOk)) && { opacity: 0.55 }]}
+            disabled={!address || placing || !!quoteError || (cartHasSwap(cart) && !swapOk)}
             onPress={placeOrder}
             activeOpacity={0.85}
           >

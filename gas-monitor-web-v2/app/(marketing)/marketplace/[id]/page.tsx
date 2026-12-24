@@ -24,6 +24,7 @@ import { AddToCart } from "@/components/marketplace/AddToCart";
 import { ListingAlerts, ProductReviews, RecordView, RelatedListings, ShareListing } from "@/components/marketplace/ProductExtras";
 import { VendorReviews } from "@/components/marketplace/VendorReviews";
 import { formatNaira } from "@/lib/format";
+import { swapPricePerKg } from "@/lib/swap";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { SITE_URL } from "@/lib/site";
 
@@ -319,6 +320,13 @@ export default async function ListingPage({
               {listing.sellsLoose && (
                 <p className="mt-4 rounded-xl bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
                   Buy by weight or by amount: tell us how many kg, or how much money you have.
+                </p>
+              )}
+
+              {listing.swapEnabled && (
+                <p className="mt-4 rounded-xl bg-primary/10 px-3 py-2 text-xs font-medium text-primary">
+                  Cylinder swap: hand back an empty cylinder of the same size and pay{" "}
+                  {formatNaira(swapPricePerKg(listing))}/kg instead of {formatNaira(listing.pricePerKg ?? 0)}/kg. No deposit.
                 </p>
               )}
 

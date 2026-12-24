@@ -296,7 +296,17 @@ export async function assignRiderAsAdmin(
 export async function cancelPaidOrder(
   orderId: string,
   scope: Prisma.OrderWhereInput,
-  opts: { by: 'vendor' | 'vendor staff' | 'branch manager' | 'admin' | 'system'; reason?: string; from?: OrderStatus[] }
+  opts: {
+    by: 'vendor' | 'vendor staff' | 'branch manager' | 'admin' | 'system' | 'rider';
+    reason?: string;
+    from?: OrderStatus[];
+    /** Replaces the closing instruction on the refund ticket (e.g. a swap that failed at the door keeps the delivery fee). */
+    refundNote?: string;
+    /** Replaces the message the customer is sent. */
+    customerNotice?: string;
+    /** The rider who cancelled it already knows. */
+    skipRiderNotice?: boolean;
+  }
 ): Promise<DispatchResult> {
   const from = opts.from ?? ['CONFIRMED', 'ACCEPTED'];
   const { count } = await prisma.order.updateMany({
@@ -333,7 +343,7 @@ export async function cancelPaidOrder(
         ...(topUps.length
           ? [`The total includes delivery fare top-ups paid separately: ${topUps.map((t) => `₦${t.amount.toLocaleString('en-NG')} via ${t.paymentProvider} (ref ${t.reference})`).join('; ')}. Refund each on its own reference.`]
           : []),
-        'Refund the customer in full, then reply to them on this ticket and resolve it.'
+        opts.refundNote ?? 'Refund the customer in full, then reply to them on this ticket and resolve it.'
       ].join('\n\n'),
       requesterName: order.consumer.name,
       requesterEmail: order.consumer.email,
@@ -350,11 +360,11 @@ export async function cancelPaidOrder(
   await notifyUsers(
     [order.consumerId],
     'Order cancelled',
-    `${who} couldn't fulfil order ${ref}, so it has been cancelled.${reason ? ` Reason: ${reason}` : ''} Our team will refund you and be in touch.`,
+    opts.customerNotice ?? `${who} couldn't fulfil order ${ref}, so it has been cancelled.${reason ? ` Reason: ${reason}` : ''} Our team will refund you and be in touch.`,
     order.id
   );
   const riderUserId = order.rider?.userId;
-  if (riderUserId) {
+  if (riderUserId && !opts.skipRiderNotice) {
     await notifyUsers([riderUserId], 'Job cancelled', `Order ${ref} was cancelled before pickup. You're free to take another job.`, order.id);
   }
   return { ok: true, order: hidePin(order) as typeof order };
