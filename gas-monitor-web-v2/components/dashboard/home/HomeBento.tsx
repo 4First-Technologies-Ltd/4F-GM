@@ -25,7 +25,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { customerStatusLabel, formatNaira, isOpenOrder } from '@/lib/format';
 import { fetchPublicListings, getStatus } from '@/lib/home-data';
-import { dateLabel, daysLeft, firstNameOf, greetingFor, weekBars } from '@/lib/home-content';
+import { bestCookingPrice, dateLabel, daysLeft, firstNameOf, greetingFor, weekBars } from '@/lib/home-content';
 import type { PublicListing } from '@/lib/marketplace';
 import { GaugeRing } from './GaugeRing';
 import { HomeStories } from './HomeStories';
@@ -254,10 +254,8 @@ export function HomeBento() {
   const daysSub = level == null ? emptyMsg : days == null ? 'Not enough use yet' : 'at your recent use';
 
   const inStock = useMemo(() => (listings ?? []).filter((l) => l.inStock), [listings]);
-  const best = useMemo(
-    () => inStock.reduce<PublicListing | null>((b, l) => (b == null || l.pricePerKg < b.pricePerKg ? l : b), null),
-    [inStock]
-  );
+  // Gas only; a tie between vendors shows the price with no vendor name (lib/home-content.ts).
+  const best = useMemo(() => bestCookingPrice(listings), [listings]);
   const supplierCount = useMemo(() => new Set(inStock.map((l) => l.vendor.id)).size, [inStock]);
 
   const activeOrder = useMemo(() => {
@@ -383,7 +381,9 @@ export function HomeBento() {
             {!listingsLoaded
               ? 'Loading…'
               : best
-                ? `per kg · ${best.vendor.businessName}`
+                ? best.vendorName
+                  ? `per kg · ${best.vendorName}`
+                  : 'per kg'
                 : listings
                   ? 'No suppliers in stock'
                   : 'Could not load prices'}

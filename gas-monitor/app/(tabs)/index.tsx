@@ -37,7 +37,7 @@ import {
 } from '@/lib/api';
 import { getSavedUser } from '@/lib/storage';
 import { useUserLocation } from '@/lib/location';
-import { dateLabel, daysLeft, firstNameOf, greetingFor, weekBars } from '@/lib/homeContent';
+import { bestCookingPrice, dateLabel, daysLeft, firstNameOf, greetingFor, weekBars } from '@/lib/homeContent';
 
 const monoFont = Fonts?.mono ?? 'monospace';
 
@@ -365,10 +365,8 @@ export default function HomeScreen() {
   const daysSub = level == null ? emptyMsg : days == null ? 'Not enough use yet' : 'at your recent use';
 
   const inStock = useMemo(() => (listings ?? []).filter((l) => l.inStock), [listings]);
-  const best = useMemo(
-    () => inStock.reduce<MarketplaceListing | null>((b, l) => (b == null || l.pricePerKg < b.pricePerKg ? l : b), null),
-    [inStock],
-  );
+  // Gas only; a tie between vendors shows the price with no vendor name (lib/homeContent.ts).
+  const best = useMemo(() => bestCookingPrice(listings), [listings]);
   const supplierCount = useMemo(() => new Set(inStock.map((l) => l.vendor.id)).size, [inStock]);
 
   const activeOrder = useMemo(() => {
@@ -449,7 +447,7 @@ export default function HomeScreen() {
               <TouchableOpacity style={[s.card, s.fill]} onPress={goOrder} activeOpacity={0.8}>
                 <Text style={s.k}>Best price</Text>
                 <Text style={[s.v, { fontFamily: monoFont }]}>{best ? naira(best.pricePerKg) : '—'}</Text>
-                <Text style={s.sub} numberOfLines={1}>{best ? `per kg · ${best.vendor.businessName}` : listings ? 'No suppliers in stock' : 'Loading…'}</Text>
+                <Text style={s.sub} numberOfLines={1}>{best ? (best.vendorName ? `per kg · ${best.vendorName}` : 'per kg') : listings ? 'No suppliers in stock' : 'Loading…'}</Text>
               </TouchableOpacity>
             </View>
           </View>
