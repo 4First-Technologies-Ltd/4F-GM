@@ -60,7 +60,7 @@ function RootLayout() {
 
   return (
     <LocationProvider>
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}><TourProvider>
       <Stack>
         <Stack.Screen name="splash" options={{ headerShown: false, animation: 'none' }} />
         <Stack.Screen name="onboarding" options={{ headerShown: false, animation: 'fade', gestureEnabled: false }} />
@@ -97,7 +97,7 @@ function RootLayout() {
       <LocationPrompt />
       <PushRegistrar />
       <StatusBar style="auto" />
-    </ThemeProvider>
+    </TourProvider></ThemeProvider>
     </LocationProvider>
   );
 }
