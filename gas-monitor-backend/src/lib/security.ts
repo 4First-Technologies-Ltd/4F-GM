@@ -83,3 +83,8 @@ export const testerUploadLimiter = limiter(60 * MIN, 60, (req: Request) => (req.
 export const testerWriteLimiter = limiter(60 * MIN, 60, (req: Request) => (req.tester?.id ?? (ipKey(req) || 'anon')));
 /** Public sign-in error reports from the apps: enough for real retries, not a flood. */
 export const signInErrorLimiter = limiter(15 * MIN, 20);
+
+/** Help centre: each question to the assistant costs money, and search/feedback are public writes. */
+export const helpAskLimiter = limiter(60 * MIN, 20);
+export const helpSearchLimiter = limiter(MIN, 60);
+export const helpFeedbackLimiter = limiter(60 * MIN, 30);

@@ -1339,6 +1339,7 @@ enum AuditAction {
   BANNER_CHANGED
   /// An in-app tour was switched on/off, its wording changed, restarted for everyone, or reset for one person.
   TOUR_CHANGED
+  HELP_CHANGED
   /// Data intelligence: a full event collection was started, or figures were exported.
   DATA_COLLECTED
   DATA_EXPORTED
@@ -4095,4 +4096,67 @@ model Prediction {
   @@index([kind, status, forecastAt])
   @@index([subjectType, subjectId])
   @@map("predictions")
+}
+
+enum HelpAudience {
+  ALL
+  CONSUMER
+  VENDOR
+  STAFF
+  RIDER
+  COMPANY
+}
+
+/// Help centre article (lib/help.ts). Written in the admin panel; the first set is seeded from
+/// lib/helpContent.ts. `origin` SEED rows are never deleted, only unpublished.
+model HelpArticle {
+  id         String       @id @default(uuid())
+  slug       String       @unique
+  audience   HelpAudience @default(ALL)
+  category   String
+  title      String
+  summary    String
+  /// Plain text with a few markers: "## heading", "- bullet", "1. step", **bold**.
+  body       String
+  /// App screen key this article explains (the ? button opens it).
+  screen     String?
+  keywords   String[]     @default([])
+  sortOrder  Int          @default(100)
+  published  Boolean      @default(true)
+  origin     String       @default("SEED")
+  helpfulYes Int          @default(0)
+  helpfulNo  Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  updatedBy  String?
+
+  @@index([published, audience])
+  @@map("help_articles")
+}
+
+/// What people typed in the help search. No account id: only the words, the audience and how many
+/// articles matched, so the admin can see what is missing. Pruned after 90 days.
+model HelpSearch {
+  id          String   @id @default(uuid())
+  query       String
+  audience    String?
+  resultCount Int
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("help_searches")
+}
+
+/// A question put to the help assistant. No account id. `answered` is false when the articles did
+/// not cover it. Pruned after 90 days.
+model HelpQuestion {
+  id        String   @id @default(uuid())
+  question  String
+  audience  String?
+  answered  Boolean
+  sources   String[] @default([])
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("help_questions")
 }

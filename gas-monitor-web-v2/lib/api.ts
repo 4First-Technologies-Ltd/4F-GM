@@ -2464,3 +2464,48 @@ export const safetyApi = {
     return (await request<{ incidents: SafetyReport[] }>('/api/safety/incidents', { auth: true })).incidents;
   }
 };
+
+// ── Help centre (public; backend routes/help.ts) ─────────────────────────────
+
+export type HelpAudience = 'ALL' | 'CONSUMER' | 'VENDOR' | 'STAFF' | 'RIDER' | 'COMPANY';
+export interface HelpCard {
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  audience: HelpAudience;
+  screen: string | null;
+}
+export interface HelpArticleFull extends HelpCard {
+  body: string;
+  updatedAt: string;
+}
+export interface HelpAnswer {
+  /** True when the assistant answered from the articles; false = not covered, or the assistant is off. */
+  answered: boolean;
+  /** Empty when the assistant is off: show `articles` instead. */
+  answer: string;
+  ai: boolean;
+  sources: string[];
+  articles: HelpCard[];
+}
+
+export const helpApi = {
+  async list(audience?: HelpAudience): Promise<{ articles: HelpCard[]; categories: string[] }> {
+    return request(`/api/help${audience && audience !== 'ALL' ? `?audience=${audience}` : ''}`);
+  },
+  async search(q: string, audience?: HelpAudience): Promise<HelpCard[]> {
+    const params = new URLSearchParams({ q });
+    if (audience && audience !== 'ALL') params.set('audience', audience);
+    return (await request<{ articles: HelpCard[] }>(`/api/help?${params}`)).articles;
+  },
+  async article(slug: string): Promise<{ article: HelpArticleFull; related: HelpCard[] }> {
+    return request(`/api/help/${encodeURIComponent(slug)}`);
+  },
+  async feedback(slug: string, helpful: boolean): Promise<void> {
+    await request(`/api/help/${encodeURIComponent(slug)}/feedback`, { method: 'POST', body: JSON.stringify({ helpful }) });
+  },
+  async ask(question: string, audience?: HelpAudience): Promise<HelpAnswer> {
+    return request('/api/help/ask', { method: 'POST', body: JSON.stringify({ question, audience }) });
+  }
+};

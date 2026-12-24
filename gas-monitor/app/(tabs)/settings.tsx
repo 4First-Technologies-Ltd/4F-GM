@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { HelpLink } from '@/components/help-link';
 import { AboutYouLink, SafetyLink } from '@/components/safety-link';
 import { PrivacyLink } from '@/components/privacy-link';
 
@@ -192,6 +193,7 @@ export default function SettingsScreen() {
         <AboutYouLink />
         <SafetyLink />
         <ReplayTourLink tourId="consumer.home" />
+        <HelpLink />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink />

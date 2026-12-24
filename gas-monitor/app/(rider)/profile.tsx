@@ -12,6 +12,7 @@ import { authApi, riderApi, ApiUser, RiderProfile } from '@/lib/api';
 import { getSavedUser } from '@/lib/storage';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { HelpLink } from '@/components/help-link';
 import { SafetyLink } from '@/components/safety-link';
 import { MyRating } from '@/components/my-rating';
 import { PrivacyLink } from '@/components/privacy-link';
@@ -210,6 +211,7 @@ export default function RiderProfileScreen() {
           <MyRating role="rider" />
           <SafetyLink />
           <ReplayTourLink tourId="rider.home" />
+          <HelpLink />
           <ReportBugLink />
         <PrivacyLink />
           <DeleteAccountLink />

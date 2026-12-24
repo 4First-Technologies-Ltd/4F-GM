@@ -7,6 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { authApi, companyApi, CompanyProfile } from '@/lib/api';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { HelpLink } from '@/components/help-link';
 import { SafetyLink } from '@/components/safety-link';
 import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
@@ -61,6 +62,7 @@ export default function CompanyAccountScreen() {
         <SwitchRoleLink />
         <SafetyLink />
         <ReplayTourLink tourId="company.home" />
+        <HelpLink />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink businessAccount />

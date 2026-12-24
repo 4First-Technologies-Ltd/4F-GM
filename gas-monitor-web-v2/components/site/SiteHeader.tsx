@@ -18,6 +18,7 @@ const links = [
   { href: "/partner", label: "For vendors" },
   { href: "/pricing", label: "Pricing" },
   { href: "/downloads", label: "Get the app" },
+  { href: "/help", label: "Help" },
 ];
 
 export function SiteHeader() {

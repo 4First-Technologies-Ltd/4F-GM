@@ -31,7 +31,8 @@ import {
   Wrench,
   Users,
   LifeBuoy,
-  ShieldAlert
+  ShieldAlert,
+  CircleHelp
 } from 'lucide-react';
 
 const CONSUMER_NAV_ITEMS = [
@@ -46,7 +47,8 @@ const CONSUMER_NAV_ITEMS = [
   { href: '/dashboard/addresses', label: 'Addresses', icon: MapPin, exact: false },
   { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false },
   { href: '/dashboard/safety', label: 'Report a safety concern', icon: ShieldAlert, exact: false },
-  { href: '/dashboard/settings', label: 'Settings', icon: Settings, exact: false }
+  { href: '/dashboard/settings', label: 'Settings', icon: Settings, exact: false },
+  { href: '/help?audience=CONSUMER', label: 'Help centre', icon: CircleHelp, exact: false }
 ];
 
 const VENDOR_NAV_ITEMS = [
@@ -63,7 +65,8 @@ const VENDOR_NAV_ITEMS = [
   { href: '/dashboard/support', label: '4FG support', icon: LifeBuoy, exact: false },
   { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false },
   { href: '/dashboard/safety', label: 'Report a safety concern', icon: ShieldAlert, exact: false },
-  { href: '/dashboard/settings', label: 'Settings', icon: Settings, exact: false }
+  { href: '/dashboard/settings', label: 'Settings', icon: Settings, exact: false },
+  { href: '/help?audience=VENDOR', label: 'Help centre', icon: CircleHelp, exact: false }
 ];
 
 const RIDER_NAV_ITEMS = [
@@ -71,7 +74,8 @@ const RIDER_NAV_ITEMS = [
   { href: '/dashboard/history', label: 'History', icon: Clock, exact: false },
   { href: '/dashboard/earnings', label: 'Earnings', icon: Wallet, exact: false },
   { href: '/dashboard/safety', label: 'Report a safety concern', icon: ShieldAlert, exact: false },
-  { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false }
+  { href: '/dashboard/profile', label: 'Profile', icon: User, exact: false },
+  { href: '/help?audience=RIDER', label: 'Help centre', icon: CircleHelp, exact: false }
 ];
 
 /**
@@ -88,14 +92,16 @@ const STAFF_NAV_ITEMS: { href: string; label: string; icon: typeof Package; exac
   { href: '/dashboard/reviews', label: 'Reviews', icon: Star, exact: false, any: ['reviews.view'] },
   { href: '/dashboard/support', label: '4FG support', icon: LifeBuoy, exact: false, any: ['support.tickets'] },
   { href: '/dashboard/safety', label: 'Report a safety concern', icon: ShieldAlert, exact: false },
-  { href: '/dashboard/profile', label: 'Account', icon: User, exact: false }
+  { href: '/dashboard/profile', label: 'Account', icon: User, exact: false },
+  { href: '/help?audience=STAFF', label: 'Help centre', icon: CircleHelp, exact: false }
 ];
 
 const COMPANY_NAV_ITEMS = [
   { href: '/dashboard', label: 'Fleet', icon: Truck, exact: true },
   { href: '/dashboard/deliveries', label: 'Deliveries', icon: Package, exact: true },
   { href: '/dashboard/safety', label: 'Report a safety concern', icon: ShieldAlert, exact: false },
-  { href: '/dashboard/profile', label: 'Company', icon: User, exact: false }
+  { href: '/dashboard/profile', label: 'Company', icon: User, exact: false },
+  { href: '/help?audience=COMPANY', label: 'Help centre', icon: CircleHelp, exact: false }
 ];
 
 function initials(name: string) {

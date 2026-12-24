@@ -26,7 +26,7 @@ export function aiRateLimited(adminId: string, perHour = 30): boolean {
 
 export class AiError extends Error {}
 
-export async function askClaude(system: string, user: string, maxTokens = 1200): Promise<string> {
+export async function askClaude(system: string, user: string, maxTokens = 1200, opts: { model?: string; tag?: string } = {}): Promise<string> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new AiError('The AI assistant is not configured');
   const ctrl = new AbortController();
@@ -36,11 +36,11 @@ export async function askClaude(system: string, user: string, maxTokens = 1200):
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: aiModel(), max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] })
+      body: JSON.stringify({ model: opts.model ?? aiModel(), max_tokens: maxTokens, system, messages: [{ role: 'user', content: user }] })
     });
     if (!res.ok) {
       // Never echo the provider body: it can contain request details.
-      console.warn('[smois-ai] provider error', res.status);
+      console.warn(`[${opts.tag ?? 'smois-ai'}] provider error`, res.status);
       throw new AiError('The AI assistant could not answer right now. Try again shortly.');
     }
     const json = (await res.json()) as { content?: { type: string; text?: string }[] };
@@ -49,7 +49,7 @@ export async function askClaude(system: string, user: string, maxTokens = 1200):
     return text;
   } catch (e) {
     if (e instanceof AiError) throw e;
-    console.warn('[smois-ai] request failed', (e as Error).name);
+    console.warn(`[${opts.tag ?? 'smois-ai'}] request failed`, (e as Error).name);
     throw new AiError('The AI assistant could not be reached');
   } finally {
     clearTimeout(timer);

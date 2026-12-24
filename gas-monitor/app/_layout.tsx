@@ -74,6 +74,8 @@ function RootLayout() {
         <Stack.Screen name="privacy" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="about-you" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="safety" options={{ headerShown: false, animation: 'slide_from_right' }} />
+        <Stack.Screen name="help/index" options={{ headerShown: false, animation: 'slide_from_right' }} />
+        <Stack.Screen name="help/[slug]" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="invite" options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="analytics"options={{ headerShown: false, animation: 'slide_from_right' }} />
         <Stack.Screen name="verify-email" options={{ headerShown: false, animation: 'slide_from_right' }} />

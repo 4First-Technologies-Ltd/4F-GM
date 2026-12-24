@@ -13,6 +13,7 @@ import { getSavedUser } from '@/lib/storage';
 import { useDrawer } from './_layout';
 import { DeleteAccountLink } from '@/components/delete-account';
 import { ReportBugLink } from '@/components/report-bug';
+import { HelpLink } from '@/components/help-link';
 import { SafetyLink } from '@/components/safety-link';
 import { MyRating } from '@/components/my-rating';
 import { PrivacyLink } from '@/components/privacy-link';
@@ -372,6 +373,7 @@ export default function VendorSettingsScreen() {
         <MyRating role="vendor" />
         <SafetyLink />
         <ReplayTourLink tourId="vendor.home" />
+        <HelpLink />
         <ReportBugLink />
         <PrivacyLink />
         <DeleteAccountLink businessAccount />
