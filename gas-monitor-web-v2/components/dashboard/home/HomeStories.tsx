@@ -162,7 +162,7 @@ const MARKETPLACE_GAS: Record<ListingGasType, string | null> = {
   OTHER: null
 };
 
-/** Lowest price per gas type. No supplier names: "Order now" opens the marketplace for that gas. */
+/** Lowest price per gas type. The vendor is named only when one vendor alone has that price. */
 function BestPrices({ items, onGo }: { items: BestPrice[]; onGo: () => void }) {
   if (items.length === 0) {
     return <p className="my-6 text-center text-sm text-muted-foreground">No prices to show right now. Check back soon.</p>;
@@ -175,7 +175,7 @@ function BestPrices({ items, onGo }: { items: BestPrice[]; onGo: () => void }) {
           <li key={b.gasType} className="flex items-center gap-3 rounded-2xl border border-border bg-muted/30 p-3">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-bold text-foreground">{GAS_TYPE_NAME[b.gasType]}</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">From {formatNaira(b.pricePerKg)} / kg</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">From {formatNaira(b.pricePerKg)} / kg{b.vendorName ? ` · ${b.vendorName}` : ''}</span>
             </span>
             <Link
               href={gas ? `/marketplace?gas=${gas}` : '/marketplace'}

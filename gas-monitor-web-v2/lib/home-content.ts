@@ -96,20 +96,49 @@ export const GAS_TYPE_NAME: Record<ListingGasType, string> = {
 export interface BestPrice {
   gasType: ListingGasType;
   pricePerKg: number;
+  /** The vendor's name when exactly one vendor has the lowest price; null on a tie (never pick one). */
+  vendorName: string | null;
+}
+
+/** The fields the Best Price rule reads, so it stays independent of the marketplace list UI. */
+interface PriceCandidate {
+  kind?: 'GAS' | 'ACCESSORY';
+  gasType: ListingGasType;
+  pricePerKg: number;
+  inStock: boolean;
+  availability?: { openNow: boolean };
+  vendor: { id: string; businessName: string };
+}
+
+/** Gas only (never accessories), in stock, priced, and orderable now (not paused or closed). */
+function isBestPriceCandidate(l: PriceCandidate): boolean {
+  if (l.kind === 'ACCESSORY') return false;
+  if (!l.inStock || !(l.pricePerKg > 0)) return false;
+  if (l.availability && l.availability.openNow === false) return false;
+  return true;
 }
 
 /**
- * The lowest in-stock price per kg for each gas type, cheapest first. Deliberately carries no
- * supplier: the Best Prices card shows gas types, and ordering goes through the marketplace.
+ * The lowest active price per kg for each gas type, cheapest first. A price per kg covers every
+ * cylinder size (a size is priced at price per kg x weight). When one vendor alone has the lowest
+ * price its name is returned; when two or more vendors share it, no name, and no vendor is chosen.
  */
-export function bestPricesOf(listings: PublicListing[]): BestPrice[] {
-  const best = new Map<ListingGasType, number>();
+export function bestPricesOf(listings: PriceCandidate[]): BestPrice[] {
+  const best = new Map<ListingGasType, { price: number; vendors: Map<string, string> }>();
   for (const l of listings) {
-    if (!l.inStock || !(l.pricePerKg > 0)) continue;
+    if (!isBestPriceCandidate(l)) continue;
     const cur = best.get(l.gasType);
-    if (cur == null || l.pricePerKg < cur) best.set(l.gasType, l.pricePerKg);
+    if (!cur || l.pricePerKg < cur.price) best.set(l.gasType, { price: l.pricePerKg, vendors: new Map([[l.vendor.id, l.vendor.businessName]]) });
+    else if (l.pricePerKg === cur.price) cur.vendors.set(l.vendor.id, l.vendor.businessName);
   }
-  return [...best].map(([gasType, pricePerKg]) => ({ gasType, pricePerKg })).sort((a, b) => a.pricePerKg - b.pricePerKg);
+  return [...best]
+    .map(([gasType, b]) => ({ gasType, pricePerKg: b.price, vendorName: b.vendors.size === 1 ? [...b.vendors.values()][0] : null }))
+    .sort((a, b) => a.pricePerKg - b.pricePerKg);
+}
+
+/** The home tile's figure: best price for cooking gas, or null when there is no valid gas listing. */
+export function bestCookingPrice(listings: PriceCandidate[] | null | undefined): BestPrice | null {
+  return bestPricesOf(listings ?? []).find((b) => b.gasType === 'COOKING') ?? null;
 }
 
 /** Listings added in the last 30 days, newest first. */
@@ -122,7 +151,7 @@ export function newestOf(listings: PublicListing[], now: number = Date.now()): P
 
 /** Changes when a card has something new to show, which is what puts its ring back. */
 export function storySignature(id: StoryId, listings: PublicListing[] | null): string {
-  if (id === 'deals') return bestPricesOf(listings ?? []).map((b) => `${b.gasType}:${b.pricePerKg}`).join(',');
+  if (id === 'deals') return bestPricesOf(listings ?? []).map((b) => `${b.gasType}:${b.pricePerKg}:${b.vendorName ?? ''}`).join(',');
   if (id === 'new') return newestOf(listings ?? []).map((l) => l.id).join(',');
   return 'v1';
 }

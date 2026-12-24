@@ -165,7 +165,7 @@ function Listings({
   );
 }
 
-/** Lowest price per gas type. No supplier names: "Order now" opens the suppliers for that gas. */
+/** Lowest price per gas type. The vendor is named only when one vendor alone has that price. */
 function BestPrices({ items, onShop }: { items: BestPrice[]; onShop: (t: ListingGasType) => void }) {
   if (items.length === 0) return <Text style={s.empty}>No prices to show right now. Check back soon.</Text>;
   return (
@@ -174,7 +174,7 @@ function BestPrices({ items, onShop }: { items: BestPrice[]; onShop: (t: Listing
         <View key={b.gasType} style={s.listing}>
           <View style={{ flex: 1 }}>
             <Text style={s.listingName} numberOfLines={1}>{GAS_TYPE_NAME[b.gasType]}</Text>
-            <Text style={s.listingNote}>From {naira(b.pricePerKg)} / kg</Text>
+            <Text style={s.listingNote} numberOfLines={1}>From {naira(b.pricePerKg)} / kg{b.vendorName ? ` · ${b.vendorName}` : ''}</Text>
           </View>
           <TouchableOpacity
             style={s.orderBtn}
