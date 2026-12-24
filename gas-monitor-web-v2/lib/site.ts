@@ -15,6 +15,7 @@ export const PUBLIC_ROUTES: { path: string; changeFrequency: 'daily' | 'weekly' 
   { path: '/logistics-partners', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/downloads', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/newsletter', changeFrequency: 'weekly', priority: 0.5 },
+  { path: '/help', changeFrequency: 'weekly', priority: 0.6 },
   { path: '/contact', changeFrequency: 'yearly', priority: 0.5 },
   { path: '/privacy', changeFrequency: 'yearly', priority: 0.2 },
   { path: '/terms', changeFrequency: 'yearly', priority: 0.2 },

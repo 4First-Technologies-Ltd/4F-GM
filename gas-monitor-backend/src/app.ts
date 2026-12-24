@@ -55,6 +55,8 @@ import newsletterRoutes from './routes/newsletter';
 import appVersionRoutes from './routes/appVersion';
 import toursRoutes from './routes/tours';
 import adminToursRoutes from './routes/admin/tours';
+import helpRoutes from './routes/help';
+import adminHelpRoutes from './routes/admin/help';
 import adminListingsRoutes from './routes/admin/listings';
 import adminOrdersRoutes from './routes/admin/orders';
 import adminDispatchRoutes from './routes/admin/dispatch';
@@ -170,6 +172,7 @@ export function createApp() {
   // Mobile version gate: public, no token needed.
   app.use('/api/app-version', appVersionRoutes);
   app.use('/api/tours', toursRoutes);
+  app.use('/api/help', helpRoutes);
   // A signed-in user's inbox and push token.
   app.use('/api/notifications', notificationsRoutes);
   // Beta-tester bug tracker: invited testers sign in with an emailed code.
@@ -213,6 +216,7 @@ export function createApp() {
   app.use('/api/admin/services', adminServicesRoutes);
   app.use('/api/admin/merchandising', adminMerchandisingRoutes);
   app.use('/api/admin/tours', adminToursRoutes);
+  app.use('/api/admin/help', adminHelpRoutes);
   app.use('/api/admin/stats', adminStatsRoutes);
   app.use('/api/admin/users', adminUsersRoutes);
   app.use('/api/admin/vendors', adminVendorsRoutes);

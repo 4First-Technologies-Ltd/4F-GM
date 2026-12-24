@@ -22,7 +22,9 @@ const db = vi.hoisted(() => {
     refreshToken: model(),
     orderMessage: model(),
     userActivityLog: model(),
-    signInError: model()
+    signInError: model(),
+    helpSearch: model(),
+    helpQuestion: model()
   };
 });
 vi.mock('../src/lib/prisma', () => ({ prisma: db }));

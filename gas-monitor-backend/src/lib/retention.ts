@@ -32,6 +32,8 @@ export interface RetentionWindows {
   userActivityDays: number;
   /** Failed Google/Apple sign-ins (lib/signInErrors.ts): only useful while fixing a problem. */
   signInErrorDays: number;
+  /** What people searched for and asked in the help centre (lib/help.ts): only useful to spot gaps. */
+  helpLogDays: number;
 }
 
 export function retentionWindows(env: NodeJS.ProcessEnv = process.env): RetentionWindows {
@@ -47,7 +49,8 @@ export function retentionWindows(env: NodeJS.ProcessEnv = process.env): Retentio
     orderAddressDays: Number.isNaN(addr) || addr < 365 ? 0 : addr,
     // Two years: long enough to settle a dispute about an order or a payout.
     userActivityDays: read('USER_ACTIVITY_RETENTION_DAYS', 730, 365, env),
-    signInErrorDays: read('SIGN_IN_ERROR_RETENTION_DAYS', 90, 30, env)
+    signInErrorDays: read('SIGN_IN_ERROR_RETENTION_DAYS', 90, 30, env),
+    helpLogDays: read('HELP_LOG_RETENTION_DAYS', 90, 14, env)
   };
 }
 
@@ -67,6 +70,7 @@ export interface RetentionResult {
   orderAddresses: number;
   userActivity: number;
   signInErrors: number;
+  helpLogs: number;
 }
 
 export async function runRetentionSweep(now = new Date(), w = retentionWindows()): Promise<RetentionResult> {
@@ -111,7 +115,11 @@ export async function runRetentionSweep(now = new Date(), w = retentionWindows()
   const userActivity = (await prisma.userActivityLog.deleteMany({ where: { createdAt: { lt: cutoff(now, w.userActivityDays) } } })).count;
   const signInErrors = (await prisma.signInError.deleteMany({ where: { createdAt: { lt: cutoff(now, w.signInErrorDays) } } })).count;
 
-  return { chatMessages, notifications, appEvents, campaignRecipients, pushTokens, refreshTokens, otpCodes, riderPositions, orderAddresses, userActivity, signInErrors };
+  const helpLogs =
+    (await prisma.helpSearch.deleteMany({ where: { createdAt: { lt: cutoff(now, w.helpLogDays) } } })).count +
+    (await prisma.helpQuestion.deleteMany({ where: { createdAt: { lt: cutoff(now, w.helpLogDays) } } })).count;
+
+  return { chatMessages, notifications, appEvents, campaignRecipients, pushTokens, refreshTokens, otpCodes, riderPositions, orderAddresses, userActivity, signInErrors, helpLogs };
 }
 
 // ── Unused uploads in R2 ─────────────────────────────────────────────────────
