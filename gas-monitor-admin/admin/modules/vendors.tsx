@@ -337,7 +337,7 @@ export const vendorsModule: ResourceConfig<VendorRow> = {
     ],
     extra: (v) => (
       <>
-      <CustomCommission key={`${v.id}-${v.customCommissionPercent ?? 'plan'}`} vendor={v} planPercent={PLANS[v.plan].commissionPercent} />
+      <CustomCommission key={`${v.id}-${v.customCommissionPercent ?? 'plan'}`} vendorId={v.id} customPercent={v.customCommissionPercent} planPercent={PLANS[v.plan].commissionPercent} />
       <section className="adm-detail-section">
         <h3 className="adm-micro-label">Plan history ({v.planChanges?.length ?? 0})</h3>
         {!v.planChanges?.length ? (

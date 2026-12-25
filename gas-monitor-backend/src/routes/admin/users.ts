@@ -179,6 +179,7 @@ router.get(
             plan: true,
             planChangedAt: true,
             planLockedUntil: true,
+            customCommissionPercent: true,
             createdAt: true,
             documents: { select: { id: true, url: true, fileName: true, createdAt: true } },
             branches: {

@@ -316,6 +316,7 @@ export interface UserDetail {
     plan: VendorPlan;
     planChangedAt: string | null;
     planLockedUntil: string | null;
+    customCommissionPercent: number | null;
     createdAt: string;
     documents: { id: string; url: string; fileName: string; createdAt: string }[];
     branches: BranchRow[];

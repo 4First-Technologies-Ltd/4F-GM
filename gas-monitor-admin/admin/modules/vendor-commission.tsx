@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { adminFetch } from '@/lib/api';
-import type { VendorRow } from './types';
 
 /** Mirrors MAX_CUSTOM_COMMISSION in gas-monitor-backend/src/routes/admin/vendors.ts. */
 const MAX_PERCENT = 50;
@@ -23,8 +22,16 @@ async function saveCommission(id: string, percent: number | null): Promise<void>
  * Custom commission rate for one vendor. A rate set here replaces the rate of their
  * partner plan for orders delivered from now on; clearing it puts them back on the plan.
  */
-export function CustomCommission({ vendor, planPercent }: { vendor: VendorRow; planPercent: number }) {
-  const [saved, setSaved] = useState<number | null>(vendor.customCommissionPercent ?? null);
+export function CustomCommission({
+  vendorId,
+  customPercent,
+  planPercent
+}: {
+  vendorId: string;
+  customPercent: number | null;
+  planPercent: number;
+}) {
+  const [saved, setSaved] = useState<number | null>(customPercent ?? null);
   const [text, setText] = useState(saved === null ? '' : String(saved));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -38,7 +45,7 @@ export function CustomCommission({ vendor, planPercent }: { vendor: VendorRow; p
     setBusy(true);
     setMessage(null);
     try {
-      await saveCommission(vendor.id, percent);
+      await saveCommission(vendorId, percent);
       setSaved(percent);
       setText(percent === null ? '' : String(percent));
       setMessage({
