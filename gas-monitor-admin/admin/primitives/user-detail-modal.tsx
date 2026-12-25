@@ -18,6 +18,7 @@ import { CrmPanel } from '@/admin/primitives/crm-panel';
 import { adminFetch } from '@/lib/api';
 import { usePermission } from '@/admin/permissions/use-permission';
 import type { BranchRow, UserDetail } from '@/admin/modules/types';
+import { CustomCommission } from '@/admin/modules/vendor-commission';
 
 const DAY_LABELS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']] as const;
 
@@ -30,6 +31,7 @@ function hoursLine(h: BranchRow['openingHours']): string {
   }).join(', ');
 }
 
+const PLAN_PERCENT = { BASIC: 5, GROWTH: 7, PRO: 10 } as const;
 const PLAN_NAMES = { BASIC: 'Basic (5%)', GROWTH: 'Growth (7%)', PRO: 'Pro / Premium (10%)' } as const;
 
 function Field({ label, children, full }: { label: string; children: ReactNode; full?: boolean }) {
@@ -265,6 +267,11 @@ export function UserDetailModal({
                 </Field>
                 <Field label="Business phone">{v.phone}</Field>
                 <Field label="Plan">{PLAN_NAMES[v.plan]}</Field>
+                <Field label="Commission paid">
+                  {v.customCommissionPercent != null
+                    ? `${v.customCommissionPercent}% (custom rate)`
+                    : `${PLAN_PERCENT[v.plan]}% (plan rate)`}
+                </Field>
                 <Field label="State">{v.state}</Field>
                 <Field label="City">{v.city}</Field>
                 <Field label="Address" full>
@@ -292,6 +299,13 @@ export function UserDetailModal({
                   ) : null}
                 </Field>
               </dl>
+
+              <CustomCommission
+                key={`${v.id}-${v.customCommissionPercent ?? 'plan'}`}
+                vendorId={v.id}
+                customPercent={v.customCommissionPercent ?? null}
+                planPercent={PLAN_PERCENT[v.plan]}
+              />
 
               <h4 className="adm-micro-label">Branches ({(v.branches ?? []).length})</h4>
               {(v.branches ?? []).length === 0 ? (
