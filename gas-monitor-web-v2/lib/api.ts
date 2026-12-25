@@ -1060,6 +1060,8 @@ export interface VendorProfile {
   plan: VendorPlan;
   planChangedAt?: string | null;
   planLockedUntil?: string | null;
+  /** A rate agreed with 4FG that replaces the plan's commission; null/absent = plan rate. */
+  customCommissionPercent?: number | null;
   listings?: GasListing[];
   branches?: Branch[];
   /** Newest first, capped server-side. */

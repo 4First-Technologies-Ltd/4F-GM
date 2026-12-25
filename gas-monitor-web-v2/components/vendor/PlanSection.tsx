@@ -40,6 +40,7 @@ export function PlanSection({
   const [done, setDone] = useState<string | null>(null);
 
   const current = PLANS[profile.plan];
+  const customRate = profile.customCommissionPercent ?? null;
   const lockedDays = daysRemaining(profile.planLockedUntil);
   const locked = lockedDays > 0;
   // One plan is on sale. A vendor already on it has nothing to switch to, so
@@ -78,9 +79,11 @@ export function PlanSection({
 
       <div className="mt-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="font-mono text-3xl font-semibold text-primary">
-          {current.commissionPercent}%
+          {customRate ?? current.commissionPercent}%
         </span>
-        <span className="text-sm font-medium text-foreground">{current.name} plan</span>
+        <span className="text-sm font-medium text-foreground">
+          {customRate !== null ? 'Your agreed rate' : `${current.name} plan`}
+        </span>
         {profile.planChangedAt && (
           <span className="text-xs text-muted-foreground">
             since {formatDate(profile.planChangedAt)}
