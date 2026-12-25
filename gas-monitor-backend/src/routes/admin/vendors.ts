@@ -7,7 +7,7 @@ import { prisma } from '../../lib/prisma';
 import { asyncHandler } from '../../lib/asyncHandler';
 import { orderBy, paginated, parseListQuery } from '../../lib/listQuery';
 import { writeAuditLog } from '../../lib/audit';
-import { cooldownExpiry, PLANS } from '../../lib/plans';
+import { commissionPercentFor, cooldownExpiry, PLANS } from '../../lib/plans';
 import { withViewUrls } from '../../lib/storage';
 import { OPEN_ORDER_STATUSES } from '../../lib/branches';
 
@@ -220,6 +220,66 @@ router.patch(
         to: plan,
         businessName: vendor.businessName,
         bypassedCooldown
+      }
+    });
+
+    return res.json({ vendor: updated });
+  })
+);
+
+/** Highest rate an admin can set by hand; the standard plans top out at 10%. */
+const MAX_CUSTOM_COMMISSION = 50;
+
+const commissionSchema = z.object({
+  /** Percent of the gas price the platform keeps. null puts the vendor back on their plan's rate. */
+  percent: z
+    .number({ error: 'Enter a number, or clear the custom rate' })
+    .min(0, 'The rate cannot be negative')
+    .max(MAX_CUSTOM_COMMISSION, `The rate cannot be above ${MAX_CUSTOM_COMMISSION}%`)
+    .nullable()
+});
+
+/**
+ * Give a vendor a custom commission rate that overrides their plan's, or remove it.
+ * Applies to orders delivered from now on: earnings already recorded keep the rate
+ * they were frozen at. Unlike a plan move this starts no cooldown.
+ */
+router.patch(
+  '/:id/commission',
+  requireOperations,
+  asyncHandler(async (req, res) => {
+    const result = commissionSchema.safeParse(req.body);
+    if (!result.success) {
+      return res.status(400).json({ error: result.error.issues[0].message });
+    }
+
+    const vendor = await prisma.vendorProfile.findUnique({ where: { id: req.params.id } });
+    if (!vendor) {
+      return res.status(404).json({ error: 'Vendor not found' });
+    }
+
+    const { percent } = result.data;
+    const before = commissionPercentFor(vendor);
+    const updated = await prisma.vendorProfile.update({
+      where: { id: vendor.id },
+      data: { customCommissionPercent: percent }
+    });
+    const after = commissionPercentFor(updated);
+
+    await writeAuditLog(req, {
+      action: 'VENDOR_PLAN_CHANGED',
+      resource: 'vendor',
+      resourceId: vendor.id,
+      summary:
+        percent === null
+          ? `${vendor.businessName}: custom commission removed, back to ${after}% (${PLANS[vendor.plan].name} plan)`
+          : `${vendor.businessName}: custom commission ${before}% → ${after}%`,
+      metadata: {
+        kind: 'custom-commission',
+        from: before,
+        to: after,
+        custom: percent !== null,
+        businessName: vendor.businessName
       }
     });
 

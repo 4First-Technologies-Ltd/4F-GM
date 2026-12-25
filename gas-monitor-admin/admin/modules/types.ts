@@ -86,6 +86,8 @@ export interface VendorRow {
   plan: VendorPlan;
   planChangedAt: string | null;
   planLockedUntil: string | null;
+  /** Admin-negotiated commission percent that overrides the plan's rate; null = plan rate. */
+  customCommissionPercent: number | null;
   lat: number | null;
   lng: number | null;
   createdAt: string;

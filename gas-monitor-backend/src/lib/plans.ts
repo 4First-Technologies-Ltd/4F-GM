@@ -16,6 +16,17 @@ export const PLANS: Record<
 };
 
 /**
+ * The commission rate a vendor actually pays: a rate an admin negotiated for them
+ * (`customCommissionPercent`) wins over the rate of their plan.
+ */
+export function commissionPercentFor(vendor: {
+  plan: VendorPlan;
+  customCommissionPercent?: number | null;
+}): number {
+  return vendor.customCommissionPercent ?? PLANS[vendor.plan].commissionPercent;
+}
+
+/**
  * The only plan currently on sale. `PLANS` still carries BASIC and PRO because
  * vendors signed up under them before the catalogue was cut back to one rate —
  * their rows must keep resolving to a name and a commission. New sign-ups and

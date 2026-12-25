@@ -86,6 +86,32 @@ describe('vendor earning', () => {
     expect(data.grossAmount).toBe(10000);
   });
 
+  it('charges a vendor their custom commission instead of the rate of their plan', async () => {
+    db.order.findUnique.mockResolvedValue({
+      ...base,
+      vendor: { plan: 'BASIC', customCommissionPercent: 12 },
+      totalAmount: 12000,
+      deliveryFee: 2000,
+      vendorSettledByGateway: false,
+      vendorSplitAmount: null
+    });
+    await recordEarning('o1');
+    expect(db.earning.create.mock.calls[0][0].data).toMatchObject({ commissionPercent: 12, commissionAmount: 1200, netAmount: 8800 });
+  });
+
+  it('treats a custom rate of 0 as free, not as "no custom rate"', async () => {
+    db.order.findUnique.mockResolvedValue({
+      ...base,
+      vendor: { plan: 'GROWTH', customCommissionPercent: 0 },
+      totalAmount: 12000,
+      deliveryFee: 2000,
+      vendorSettledByGateway: false,
+      vendorSplitAmount: null
+    });
+    await recordEarning('o1');
+    expect(db.earning.create.mock.calls[0][0].data).toMatchObject({ commissionAmount: 0, netAmount: 10000 });
+  });
+
   it('keeps the old maths for orders placed before the fee was recorded', async () => {
     db.order.findUnique.mockResolvedValue({
       ...base,
