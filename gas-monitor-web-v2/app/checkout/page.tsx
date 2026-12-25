@@ -29,7 +29,6 @@ import { SellerMark } from '@/components/marketplace/SellerMark';
 import { UseMyLocation, fareNote, useDeliveryFare, type Point } from '@/components/checkout/DeliveryLocation';
 import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, fareToPay, type FareChoiceValue } from '@/components/checkout/FareChoice';
 
-const AREAS = ['Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Other'];
 
 type CheckoutMode = 'guest' | 'signin' | 'signup';
 
@@ -101,15 +100,14 @@ function CheckoutContent() {
   const [fullName, setFullName] = useState(user?.name ?? '');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [area, setArea] = useState(AREAS[0]);
   const [notes, setNotes] = useState('');
   // Delivery is priced by distance (backend lib/deliveryPricing.ts): the browser's location, else the address looked up.
   const [point, setPoint] = useState<Point | null>(null);
   const [placeText, setPlaceText] = useState('');
   useEffect(() => {
-    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? `${address.trim()}, ${area}` : ''), 600);
+    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? address.trim() : ''), 600);
     return () => window.clearTimeout(t);
-  }, [address, area]);
+  }, [address]);
   // Vendor listings only: the 4FG Monitor keeps its own admin-set fee.
   const fare = useDeliveryFare(item?.kind ? item.id : null, placeText, point);
 
@@ -349,7 +347,7 @@ function CheckoutContent() {
 
     setPlacingOrder(true);
     try {
-      const composedAddress = `${address.trim()}, ${area}${phone.trim() ? ` · Tel: ${phone.trim()}` : ''}${
+      const composedAddress = `${address.trim()}${phone.trim() ? ` · Tel: ${phone.trim()}` : ''}${
         notes.trim() ? ` · Note: ${notes.trim()}` : ''
       }`;
       // The backend prices the order from what is being bought; the total shown
@@ -781,39 +779,26 @@ function CheckoutContent() {
                 />
               </div>
               <div>
-                <Input
-                  label="Delivery address"
-                  id="co-address"
-                  type="text"
-                  required
-                  minLength={5}
-                  autoComplete="street-address"
-                  value={address}
-                  onChange={setAddress}
-                  error={false}
-                  placeholder="Street, building, apartment"
-                  classNames={{ root: 'w-full mt-4' }}
-                />
+                <div className="mt-4">
+                  <label htmlFor="co-address" className="block text-sm font-medium text-foreground mb-2">
+                    Delivery address
+                  </label>
+                  <textarea
+                    id="co-address"
+                    required
+                    minLength={5}
+                    rows={3}
+                    maxLength={300}
+                    autoComplete="street-address"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="Street, building, area, city"
+                    className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-transparent transition-colors resize-y"
+                  />
+                </div>
                 {isVendorListingItem(item) && <UseMyLocation point={point} onChange={setPoint} />}
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-                <div>
-                  <label htmlFor="co-area" className="block text-sm font-medium text-foreground mb-2">
-                    Area
-                  </label>
-                  <select
-                    id="co-area"
-                    value={area}
-                    onChange={(e) => setArea(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-border bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-transparent transition-colors"
-                  >
-                    {AREAS.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className="mt-4">
                 <Input
                   label="Delivery notes (optional)"
                   id="co-notes"

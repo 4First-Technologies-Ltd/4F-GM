@@ -4,6 +4,7 @@ import { formatDateTime, formatNumber, formatRelative } from '@/admin/primitives
 import { adminFetch } from '@/lib/api';
 import { deleteJson, postJson } from '@/admin/data/source';
 import type { VendorPlan, VendorRow } from './types';
+import { CustomCommission } from './vendor-commission';
 
 /**
  * Partner plans, mirroring gas-monitor-backend/src/lib/plans.ts. The commission
@@ -16,6 +17,9 @@ const PLANS: Record<VendorPlan, { name: string; commissionPercent: number }> = {
 };
 
 const PLAN_KEYS: VendorPlan[] = ['BASIC', 'GROWTH', 'PRO'];
+
+/** What the vendor really pays: a custom rate wins over the plan's. */
+const rateOf = (v: VendorRow): number => v.customCommissionPercent ?? PLANS[v.plan].commissionPercent;
 
 function planLabel(plan: VendorPlan): string {
   return `${PLANS[plan].name} (${PLANS[plan].commissionPercent}%)`;
@@ -91,7 +95,9 @@ export const vendorsModule: ResourceConfig<VendorRow> = {
       render: (v) => (
         <>
           {PLANS[v.plan].name}
-          <span className="adm-td-sub">{PLANS[v.plan].commissionPercent}% commission</span>
+          <span className="adm-td-sub">
+            {rateOf(v)}% commission{v.customCommissionPercent != null ? ' · custom rate' : ''}
+          </span>
         </>
       )
     },
@@ -241,7 +247,7 @@ export const vendorsModule: ResourceConfig<VendorRow> = {
       visible: (v: VendorRow) => v.plan !== plan,
       confirm: {
         title: `Move to the ${PLANS[plan].name} plan?`,
-        body: `The vendor starts paying ${PLANS[plan].commissionPercent}% commission on orders completed from now on, and is held on this plan for 14 days. This ignores any cooldown they are currently under and is recorded in the audit log.`,
+        body: `The vendor starts paying ${PLANS[plan].commissionPercent}% commission on orders completed from now on (unless they have a custom rate, which keeps applying), and is held on this plan for 14 days. This ignores any cooldown they are currently under and is recorded in the audit log.`,
         confirmLabel: `Move to ${PLANS[plan].name}`
       },
       run: async (vendor: VendorRow, h: { toast: (m: string) => void; refresh: () => void }) => {
@@ -277,6 +283,14 @@ export const vendorsModule: ResourceConfig<VendorRow> = {
         title: 'Partner plan',
         fields: [
           { key: 'plan', label: 'Plan', accessor: (v) => planLabel(v.plan) },
+          {
+            key: 'commission',
+            label: 'Commission paid',
+            accessor: (v) =>
+              v.customCommissionPercent != null
+                ? `${v.customCommissionPercent}% (custom)`
+                : `${PLANS[v.plan].commissionPercent}% (plan rate)`
+          },
           {
             key: 'planChangedAt',
             label: 'Last changed',
@@ -323,6 +337,7 @@ export const vendorsModule: ResourceConfig<VendorRow> = {
     ],
     extra: (v) => (
       <>
+      <CustomCommission key={`${v.id}-${v.customCommissionPercent ?? 'plan'}`} vendor={v} planPercent={PLANS[v.plan].commissionPercent} />
       <section className="adm-detail-section">
         <h3 className="adm-micro-label">Plan history ({v.planChanges?.length ?? 0})</h3>
         {!v.planChanges?.length ? (

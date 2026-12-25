@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { PLANS } from './plans';
+import { commissionPercentFor } from './plans';
 import { processRiderEarningSafe } from './riderPayouts';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -36,7 +36,7 @@ export async function recordEarning(orderId: string): Promise<boolean> {
       vendorSettledByGateway: true,
       vendorSplitAmount: true,
       vendorId: true,
-      vendor: { select: { plan: true } },
+      vendor: { select: { plan: true, customCommissionPercent: true } },
       earning: { select: { id: true } }
     }
   });
@@ -63,7 +63,7 @@ export async function recordEarning(orderId: string): Promise<boolean> {
     };
     status = 'SETTLED';
   } else {
-    amounts = splitOrder(gas, PLANS[order.vendor.plan].commissionPercent);
+    amounts = splitOrder(gas, commissionPercentFor(order.vendor));
   }
 
   try {

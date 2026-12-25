@@ -1,5 +1,5 @@
 import { prisma } from './prisma';
-import { PLANS } from './plans';
+import { commissionPercentFor } from './plans';
 import { splitOrder } from './earnings';
 import type { PaymentGateway, PaymentSplit } from './gateways';
 
@@ -77,13 +77,13 @@ export async function planVendorSplit(
   }
   const vendor = await prisma.vendorProfile.findUnique({
     where: { id: order.vendorId },
-    select: { plan: true, businessName: true, phone: true, user: { select: { email: true } } }
+    select: { plan: true, customCommissionPercent: true, businessName: true, phone: true, user: { select: { email: true } } }
   });
   if (!vendor) return null;
 
   // 4FG pays for any discount, so the vendor's share is worked out on the full price. If that
   // leaves too little of this payment for the platform, the vendor is paid later instead.
-  const vendorAmount = vendorShare(order.totalAmount + (order.discountAmount ?? 0), order.deliveryFee, PLANS[vendor.plan].commissionPercent);
+  const vendorAmount = vendorShare(order.totalAmount + (order.discountAmount ?? 0), order.deliveryFee, commissionPercentFor(vendor));
   if (vendorAmount <= 0 || vendorAmount >= order.totalAmount) return null;
 
   let recipientCode: string | null;

@@ -14,7 +14,6 @@ import { formatNaira } from '@/lib/format';
 import { UseMyLocation, fareNote, type Point } from '@/components/checkout/DeliveryLocation';
 import { DEFAULT_FARE_CHOICE, FareChoice, fareFields, type FareChoiceValue } from '@/components/checkout/FareChoice';
 
-const AREAS = ['Lagos', 'Abuja', 'Port Harcourt', 'Kano', 'Ibadan', 'Other'];
 const field = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/50';
 
 /**
@@ -26,7 +25,6 @@ export default function CartPage() {
   const { user, loading } = useAuth();
   const cart = useCart();
   const [address, setAddress] = useState('');
-  const [area, setArea] = useState(AREAS[0]);
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [providers, setProviders] = useState<PaymentProviderOption[]>([]);
@@ -49,9 +47,9 @@ export default function CartPage() {
   const [point, setPoint] = useState<Point | null>(null);
   const [placeText, setPlaceText] = useState('');
   useEffect(() => {
-    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? `${address.trim()}, ${area}` : ''), 600);
+    const t = window.setTimeout(() => setPlaceText(address.trim().length >= 5 ? address.trim() : ''), 600);
     return () => window.clearTimeout(t);
-  }, [address, area]);
+  }, [address]);
   const where = { ...(point ? { deliveryLat: point.lat, deliveryLng: point.lng } : {}) };
 
   useEffect(() => {
@@ -104,7 +102,7 @@ export default function CartPage() {
     if (cartHasSwap(cart) && !swapOk) return setError('Confirm that you will hand back an empty cylinder for the swap.');
     setPlacing(true);
     try {
-      const deliveryAddress = `${address.trim()}, ${area}${phone.trim() ? ` · Tel: ${phone.trim()}` : ''}${notes.trim() ? ` · Note: ${notes.trim()}` : ''}`;
+      const deliveryAddress = `${address.trim()}${phone.trim() ? ` · Tel: ${phone.trim()}` : ''}${notes.trim() ? ` · Note: ${notes.trim()}` : ''}`;
       const result = await ordersApi.initialize({
         items: cartItems(cart),
         deliveryAddress,
@@ -318,23 +316,13 @@ export default function CartPage() {
                 <form onSubmit={placeOrder} noValidate className="mt-6 space-y-3">
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium">Delivery address</span>
-                    <input className={field} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House number, street, landmark" />
+                    <textarea className={`${field} resize-y`} rows={3} maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House number, street, area, city" />
                     <UseMyLocation point={point} onChange={setPoint} />
                   </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="block text-sm">
-                      <span className="mb-1 block font-medium">Area</span>
-                      <select className={field} value={area} onChange={(e) => setArea(e.target.value)}>
-                        {AREAS.map((a) => (
-                          <option key={a}>{a}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block text-sm">
-                      <span className="mb-1 block font-medium">Phone</span>
-                      <input className={field} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0801 234 5678" />
-                    </label>
-                  </div>
+                  <label className="block text-sm">
+                    <span className="mb-1 block font-medium">Phone</span>
+                    <input className={field} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0801 234 5678" />
+                  </label>
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium">Note for the rider (optional)</span>
                     <input className={field} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={200} />

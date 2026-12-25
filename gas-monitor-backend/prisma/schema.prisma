@@ -294,6 +294,9 @@ model VendorProfile {
   /// Stored rather than derived so changing the cooldown length later does
   /// not retroactively move locks vendors were already promised.
   planLockedUntil      DateTime?
+  /// Negotiated commission rate (percent) that overrides the plan's rate. Set by an admin only;
+  /// null means the vendor pays the rate of their plan (lib/plans.ts commissionPercentFor).
+  customCommissionPercent Float?
   /// What the business sells (gas, accessories, services). Existing vendors are gas.
   businessTypes        BusinessType[]        @default([GAS])
   /// Commission (gas vendors) or subscription (accessory/service-only businesses).
