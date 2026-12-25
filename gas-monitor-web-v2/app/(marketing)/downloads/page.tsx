@@ -109,7 +109,7 @@ export default function DownloadsPage() {
               <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary/10 via-accent/5 to-transparent blur-3xl" />
               <TiltCard max={8} glare className="relative z-10">
                 <PhoneMockup
-                  src="/images/mobile/homescreen.jpeg"
+                  src="/images/mobile/homescreen-v2.jpeg"
                   alt="4FG mobile app homescreen showing real-time gas level monitoring"
                 />
               </TiltCard>

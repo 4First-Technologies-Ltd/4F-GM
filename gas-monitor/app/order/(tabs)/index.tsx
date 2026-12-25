@@ -1060,7 +1060,8 @@ export default function SuppliersScreen() {
             <>
             <View style={[s.card, cardShadow]}>
               <Text style={s.cardTitle}>{selectedSupplier?.accessory ? 'Item' : 'Select Cylinder Size'}</Text>
-              <View style={s.sizeGrid}>
+              {/* Sideways scroll: every size keeps its natural width instead of being squeezed into the card. */}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.sizeGrid}>
                 {options.map((c, i) => (
                   <TouchableOpacity key={c.size}
                     style={[s.sizeCard, selectedSize === i && s.sizeCardActive]}
@@ -1071,7 +1072,7 @@ export default function SuppliersScreen() {
                     <Text style={[s.sizeSub, selectedSize === i && s.sizeSubActive]}>{c.sub}</Text>
                   </TouchableOpacity>
                 ))}
-              </View>
+              </ScrollView>
               {isSwapSize(cylinder.size) && <SwapTerms checked={swapOk} onChange={setSwapOk} />}
             </View>
 
@@ -1649,16 +1650,16 @@ const s = StyleSheet.create({
   cardTitle: { color: C.text, fontSize: 15, fontWeight: '700' },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
 
-  sizeGrid: { flexDirection: 'row', gap: 8 },
+  sizeGrid: { flexDirection: 'row', gap: 8, paddingVertical: 2, paddingRight: 4 },
   sizeCard: {
-    flex: 1,
+    minWidth: 84,
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: C.border,
     backgroundColor: C.surface,
     alignItems: 'center',
     paddingVertical: 14,
-    paddingHorizontal: 4,
+    paddingHorizontal: 10,
     gap: 3,
   },
   sizeCardActive: { borderColor: C.accent, backgroundColor: C.accentLight },

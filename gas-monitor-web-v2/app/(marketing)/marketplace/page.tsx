@@ -319,7 +319,7 @@ export default function MarketplacePage() {
             <div className="relative flex items-center justify-center">
               <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary/10 via-accent/5 to-transparent blur-3xl" />
               <TiltCard max={8} glare className="relative z-10">
-                <PhoneMockup src="/images/mobile/marketplace.jpeg" alt="Marketplace section showing verified vendors and refill ordering" />
+                <PhoneMockup src="/images/mobile/marketplace-v2.jpeg" alt="Marketplace section showing verified vendors and refill ordering" />
               </TiltCard>
             </div>
           </div>

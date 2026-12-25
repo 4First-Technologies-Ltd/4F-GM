@@ -24,7 +24,7 @@ router.get(
       orderBy: { createdAt: 'desc' },
       take: 200,
       include: {
-        rider: { select: { phone: true, user: { select: { name: true, email: true } }, bankAccount: { select: { id: true } } } },
+        rider: { select: { phone: true, user: { select: { name: true, email: true } }, bankAccount: { select: { id: true } }, company: { select: { companyName: true, bankAccount: { select: { id: true } } } } } },
         order: { select: { id: true, supplierName: true } }
       }
     });
@@ -33,7 +33,8 @@ router.get(
         ...r,
         riderName: rider.user.name,
         riderPhone: rider.phone,
-        hasBankAccount: !!rider.bankAccount
+        hasBankAccount: rider.company ? !!rider.company.bankAccount : !!rider.bankAccount,
+        payee: rider.company ? rider.company.companyName : null
       }))
     });
   })

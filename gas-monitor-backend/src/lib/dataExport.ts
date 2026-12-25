@@ -154,7 +154,7 @@ export async function exportUserData(userId: string) {
     }),
     prisma.logisticsCompany.findUnique({
       where: { userId },
-      select: { companyName: true, address: true, state: true, city: true, phone: true, status: true, createdAt: true }
+      select: { companyName: true, address: true, state: true, city: true, phone: true, status: true, createdAt: true, bankAccount: { select: { bankName: true, accountName: true, accountNumber: true } } }
     }),
     prisma.vendorStaff.findMany({
       where: { userId },
@@ -196,7 +196,7 @@ export async function exportUserData(userId: string) {
     supportTickets: tickets,
     vendor: vendor ? { ...vendor, bankAccount: mask(vendor.bankAccount) } : null,
     rider: rider ? { ...rider, bankAccount: mask(rider.bankAccount) } : null,
-    logisticsCompany: company,
+    logisticsCompany: company ? { ...company, bankAccount: mask(company.bankAccount) } : null,
     branchManagerOf: managedBranches,
     monitors: devices,
     chatMessagesSent: chatMessages,

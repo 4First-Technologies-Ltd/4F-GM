@@ -7,10 +7,10 @@ import { asyncHandler } from '../lib/asyncHandler';
 import { bankAccountLimiter } from '../lib/security';
 import { resolveActiveRole } from '../lib/roles';
 import { PaystackError, listBanks, resolveAccount } from '../lib/paystack';
-import { dispatchWaitingForRider, riderAutoPayoutEnabled } from '../lib/riderPayouts';
+import { dispatchWaitingForCompany, dispatchWaitingForRider, riderAutoPayoutEnabled } from '../lib/riderPayouts';
 
 /**
- * A vendor's or rider's own payout account, mounted at /api/bank.
+ * A vendor's, independent rider's or logistics company's payout account, mounted at /api/bank.
  *
  * The account name is always resolved from the bank, never typed, and changing
  * the account needs the account password: this is where a hijacked session would
@@ -19,7 +19,10 @@ import { dispatchWaitingForRider, riderAutoPayoutEnabled } from '../lib/riderPay
  */
 const router = Router();
 
-type Owner = { kind: 'VENDOR'; profileId: string } | { kind: 'RIDER'; profileId: string };
+type Owner =
+  | { kind: 'VENDOR'; profileId: string }
+  | { kind: 'RIDER'; profileId: string; companyId: string | null; companyName: string | null }
+  | { kind: 'COMPANY'; profileId: string };
 
 /** The signed-in user's payout owner, or answers 403/404 and returns null. */
 async function loadOwner(userId: string, res: Response): Promise<Owner | null> {
@@ -34,12 +37,21 @@ async function loadOwner(userId: string, res: Response): Promise<Owner | null> {
     return null;
   }
   if (role === 'RIDER') {
-    const p = await prisma.riderProfile.findUnique({ where: { userId }, select: { id: true } });
-    if (p) return { kind: 'RIDER', profileId: p.id };
+    const p = await prisma.riderProfile.findUnique({
+      where: { userId },
+      select: { id: true, companyId: true, company: { select: { companyName: true } } }
+    });
+    if (p) return { kind: 'RIDER', profileId: p.id, companyId: p.companyId, companyName: p.company?.companyName ?? null };
     res.status(404).json({ error: 'Create your rider profile first' });
     return null;
   }
-  res.status(403).json({ error: 'Only vendors and riders have a payout account' });
+  if (role === 'LOGISTICS_COMPANY') {
+    const p = await prisma.logisticsCompany.findUnique({ where: { userId }, select: { id: true } });
+    if (p) return { kind: 'COMPANY', profileId: p.id };
+    res.status(404).json({ error: 'Create your company profile first' });
+    return null;
+  }
+  res.status(403).json({ error: 'Only vendors, riders and logistics companies have a payout account' });
   return null;
 }
 
@@ -69,11 +81,22 @@ router.get(
   asyncHandler(async (req, res) => {
     const owner = await loadOwner(req.user!.sub, res);
     if (!owner) return;
+    // A fleet rider is paid through their company: they see its account, read only.
+    if (owner.kind === 'RIDER' && owner.companyId) {
+      const account = await prisma.companyBankAccount.findUnique({ where: { companyId: owner.companyId } });
+      return res.json({
+        account: account ? mask(account) : null,
+        managedByCompany: true,
+        companyName: owner.companyName
+      });
+    }
     const account =
       owner.kind === 'VENDOR'
         ? await prisma.vendorBankAccount.findUnique({ where: { vendorId: owner.profileId } })
-        : await prisma.riderBankAccount.findUnique({ where: { riderId: owner.profileId } });
-    return res.json({ account: account ? mask(account) : null });
+        : owner.kind === 'COMPANY'
+          ? await prisma.companyBankAccount.findUnique({ where: { companyId: owner.profileId } })
+          : await prisma.riderBankAccount.findUnique({ where: { riderId: owner.profileId } });
+    return res.json({ account: account ? mask(account) : null, managedByCompany: false });
   })
 );
 
@@ -95,6 +118,13 @@ router.put(
 
     const owner = await loadOwner(req.user!.sub, res);
     if (!owner) return;
+    // Checked before the password so nothing is tried for an account that cannot be set.
+    if (owner.kind === 'RIDER' && owner.companyId) {
+      return res.status(403).json({
+        error: `You ride for ${owner.companyName ?? 'a logistics company'}, which receives your delivery pay. Its bank account is used, so you cannot add your own.`,
+        code: 'FLEET_RIDER'
+      });
+    }
 
     const user = await prisma.user.findUnique({
       where: { id: req.user!.sub },
@@ -134,7 +164,13 @@ router.put(
       // Gateway payee codes (split settlement) belong to the old account too.
       const vendorReset = { ...reset, gatewayRecipients: {} };
       const saved =
-        owner.kind === 'VENDOR'
+        owner.kind === 'COMPANY'
+          ? await prisma.companyBankAccount.upsert({
+              where: { companyId: owner.profileId },
+              create: { companyId: owner.profileId, ...fields },
+              update: reset
+            })
+          : owner.kind === 'VENDOR'
           ? await prisma.vendorBankAccount.upsert({
               where: { vendorId: owner.profileId },
               create: { vendorId: owner.profileId, ...fields },
@@ -146,6 +182,9 @@ router.put(
               update: reset
             });
       // Delivery pay that was waiting for an account can go out now.
+      if (owner.kind === 'COMPANY' && riderAutoPayoutEnabled()) {
+        dispatchWaitingForCompany(owner.profileId).catch((e) => console.error('[rider-pay] company dispatch failed', e));
+      }
       if (owner.kind === 'RIDER' && riderAutoPayoutEnabled()) {
         dispatchWaitingForRider(owner.profileId).catch((e) => console.error('[rider-pay] waiting dispatch failed', e));
       }

@@ -1146,9 +1146,13 @@ export const bankApi = {
     return data.banks;
   },
 
-  async getAccount(): Promise<PayoutAccount | null> {
-    const data = await request<{ account: PayoutAccount | null }>('/api/bank/account', { auth: true });
-    return data.account;
+  /** `managedByCompany`: a fleet rider is paid through their company, so this is the company's account, read only. */
+  async getAccount(): Promise<{ account: PayoutAccount | null; managedByCompany: boolean; companyName: string | null }> {
+    const data = await request<{ account: PayoutAccount | null; managedByCompany?: boolean; companyName?: string | null }>(
+      '/api/bank/account',
+      { auth: true },
+    );
+    return { account: data.account, managedByCompany: !!data.managedByCompany, companyName: data.companyName ?? null };
   },
 
   /** The account name is resolved by the bank; the password (or a fresh Google/Apple sign-in) confirms it is the owner. */
