@@ -37,6 +37,7 @@ export default function RiderEarningsScreen() {
   useAutoTour('rider.earnings', !loading);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [companyName, setCompanyName] = useState<string | null>(null);
 
   const load = useCallback(async (pull = false) => {
     if (pull) setRefreshing(true);
@@ -47,7 +48,8 @@ export default function RiderEarningsScreen() {
         bankApi.getAccount().catch(() => undefined),
       ]);
       setData(earnings);
-      setHasAccount(account === undefined ? null : !!account);
+      setHasAccount(account === undefined ? null : !!account.account);
+      setCompanyName(account?.managedByCompany ? (account.companyName ?? 'your company') : null);
     } catch (e: any) {
       setError(e?.message ?? 'Could not load your earnings.');
     } finally {
@@ -86,7 +88,15 @@ export default function RiderEarningsScreen() {
           }
           ListHeaderComponent={
             <View style={{ gap: 12, marginBottom: 14 }}>
-              {hasAccount === false && (
+              {!!companyName && (
+                <View style={s.notice}>
+                  <Text style={s.noticeText}>
+                    Your delivery pay is sent to {companyName}, which settles with you.
+                    {hasAccount === false ? ' It has not added its bank account yet, so payments wait until it does.' : ''}
+                  </Text>
+                </View>
+              )}
+              {!companyName && hasAccount === false && (
                 <TourTarget id="riderEarnings.account"><TouchableOpacity style={s.notice} activeOpacity={0.8} onPress={() => router.push('/(rider)/profile')}>
                   <Text style={s.noticeText}>
                     You have not added a bank account yet, so we cannot pay you. Tap to add one on your profile.

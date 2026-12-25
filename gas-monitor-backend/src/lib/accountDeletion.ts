@@ -256,6 +256,7 @@ async function anonymise(user: User): Promise<void> {
         }),
         prisma.riderProfile.updateMany({ where: { companyId: company.id }, data: { companyId: null } }),
         prisma.fleetInvite.deleteMany({ where: { companyId: company.id } }),
+        prisma.companyBankAccount.deleteMany({ where: { companyId: company.id } }),
         prisma.logisticsCompany.update({
           where: { id: company.id },
           data: { status: 'REJECTED', phone: '', address: '' }

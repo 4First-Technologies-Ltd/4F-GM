@@ -15,6 +15,19 @@ import { PaystackError, createTransferRecipient, initiateTransfer, verifyTransfe
  * the earning waits as PENDING and `dispatchRiderEarning` sends it when asked. A
  * rider with no bank account yet is also left PENDING and is paid once they add one.
  */
+/**
+ * Where a rider's pay goes: a fleet rider's company account (the company is the payee
+ * and settles with its riders itself), otherwise the rider's own account.
+ */
+export async function payoutAccountFor(riderId: string) {
+  const rider = await prisma.riderProfile.findUniqueOrThrow({
+    where: { id: riderId },
+    select: { bankAccount: true, company: { select: { bankAccount: true } } }
+  });
+  if (rider.company) return rider.company.bankAccount ? { kind: 'COMPANY' as const, bank: rider.company.bankAccount } : null;
+  return rider.bankAccount ? { kind: 'RIDER' as const, bank: rider.bankAccount } : null;
+}
+
 export const riderAutoPayoutEnabled = () => process.env.RIDER_AUTO_PAYOUT === 'true';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -62,7 +75,7 @@ export async function recordRiderEarning(orderId: string): Promise<string | null
 export async function dispatchRiderEarning(id: string): Promise<RiderEarning> {
   const earning = await prisma.riderEarning.findUniqueOrThrow({
     where: { id },
-    include: { rider: { include: { bankAccount: true, user: { select: { isSuspended: true } } } } }
+    include: { rider: { include: { user: { select: { isSuspended: true } } } } }
   });
   if (earning.status === 'PAID' || earning.status === 'PROCESSING') return earning;
 
@@ -73,8 +86,9 @@ export async function dispatchRiderEarning(id: string): Promise<RiderEarning> {
     const existing = await verifyTransfer(earning.reference);
     if (existing) return applyRiderTransferStatus(id, existing.status, existing.transfer_code);
 
-    const bank = earning.rider.bankAccount;
-    if (!bank) return hold('The rider has not added a bank account yet');
+    const target = await payoutAccountFor(earning.riderId);
+    if (!target) return hold("No bank account to pay yet (the rider's, or their company's)");
+    const bank = target.bank;
     if (earning.rider.user.isSuspended) return hold('The rider account is suspended');
 
     // Pay the account snapshotted on the first attempt, not one the rider switched to since.
@@ -87,7 +101,9 @@ export async function dispatchRiderEarning(id: string): Promise<RiderEarning> {
         bankCode: bank.bankCode
       });
       if (accountNumber === bank.accountNumber) {
-        await prisma.riderBankAccount.update({ where: { id: bank.id }, data: { paystackRecipientCode: recipient } });
+        const data = { paystackRecipientCode: recipient };
+        if (target.kind === 'COMPANY') await prisma.companyBankAccount.update({ where: { id: bank.id }, data });
+        else await prisma.riderBankAccount.update({ where: { id: bank.id }, data });
       }
     }
     if (!earning.accountNumber) {
@@ -172,6 +188,16 @@ export function processRiderEarningSafe(orderId: string): void {
 export async function dispatchWaitingForRider(riderId: string): Promise<number> {
   const waiting = await prisma.riderEarning.findMany({
     where: { riderId, status: { in: ['PENDING', 'FAILED'] } },
+    select: { id: true }
+  });
+  for (const { id } of waiting) await dispatchRiderEarning(id);
+  return waiting.length;
+}
+
+/** Sends everything waiting for riders of a company, e.g. after it adds its bank account. */
+export async function dispatchWaitingForCompany(companyId: string): Promise<number> {
+  const waiting = await prisma.riderEarning.findMany({
+    where: { rider: { companyId }, status: { in: ['PENDING', 'FAILED'] } },
     select: { id: true }
   });
   for (const { id } of waiting) await dispatchRiderEarning(id);

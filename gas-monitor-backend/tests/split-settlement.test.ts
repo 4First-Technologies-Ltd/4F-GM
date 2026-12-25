@@ -8,6 +8,8 @@ const db = vi.hoisted(() => ({
   vendorBankAccount: { findUnique: vi.fn(), updateMany: vi.fn() },
   riderEarning: { create: vi.fn(), findUniqueOrThrow: vi.fn(), update: vi.fn() },
   riderBankAccount: { update: vi.fn() },
+  companyBankAccount: { update: vi.fn() },
+  riderProfile: { findUniqueOrThrow: vi.fn() },
   platformSettings: { upsert: vi.fn() }
 }));
 const ps = vi.hoisted(() => ({
@@ -333,12 +335,17 @@ describe('rider earning', () => {
     amount: 1400,
     accountNumber: null,
     accountName: null,
-    rider: { bankAccount: bank, user: { isSuspended: false } },
+    riderId: 'rd1',
+    rider: { user: { isSuspended: false } },
     ...over
   });
+  /** What payoutAccountFor reads: the rider's own account, or their company's. */
+  const payee = (own: object | null, company: { bankAccount: object | null } | null = null) =>
+    db.riderProfile.findUniqueOrThrow.mockResolvedValue({ bankAccount: own, company });
 
   it('holds the earning as PENDING while the rider has no bank account', async () => {
     db.riderEarning.findUniqueOrThrow.mockResolvedValue(earning(null));
+    payee(null);
     ps.verifyTransfer.mockResolvedValue(null);
     db.riderEarning.update.mockResolvedValue({});
     await dispatchRiderEarning('re1');
@@ -349,6 +356,7 @@ describe('rider earning', () => {
   it('sends one transfer with the earning reference as the idempotency key', async () => {
     const bank = { id: 'rb1', bankCode: '058', bankName: 'GTBank', accountNumber: '0123456789', accountName: 'TUNDE', paystackRecipientCode: null };
     db.riderEarning.findUniqueOrThrow.mockResolvedValue(earning(bank));
+    payee(bank);
     ps.verifyTransfer.mockResolvedValue(null);
     ps.createTransferRecipient.mockResolvedValue('RCP_1');
     ps.initiateTransfer.mockResolvedValue({ status: 'pending', transfer_code: 'TRF_1', reference: 'rider_ref' });
@@ -359,8 +367,35 @@ describe('rider earning', () => {
     );
   });
 
+  it('pays a fleet rider\'s earning to the company account, not their own', async () => {
+    const own = { id: 'rb1', bankCode: '011', bankName: 'FBN', accountNumber: '1111111111', accountName: 'RIDER', paystackRecipientCode: 'RCP_OWN' };
+    const co = { id: 'cb1', bankCode: '058', bankName: 'GTBank', accountNumber: '0123456789', accountName: 'SWIFT LTD', paystackRecipientCode: null };
+    db.riderEarning.findUniqueOrThrow.mockResolvedValue(earning(null));
+    payee(own, { bankAccount: co });
+    ps.verifyTransfer.mockResolvedValue(null);
+    ps.createTransferRecipient.mockResolvedValue('RCP_CO');
+    ps.initiateTransfer.mockResolvedValue({ status: 'pending', transfer_code: 'TRF_2', reference: 'rider_ref' });
+    db.riderEarning.update.mockResolvedValue({});
+    await dispatchRiderEarning('re1');
+    expect(ps.createTransferRecipient).toHaveBeenCalledWith(expect.objectContaining({ accountNumber: '0123456789' }));
+    expect(ps.initiateTransfer).toHaveBeenCalledWith(expect.objectContaining({ recipientCode: 'RCP_CO' }));
+    expect(db.companyBankAccount.update).toHaveBeenCalled();
+    expect(db.riderBankAccount.update).not.toHaveBeenCalled();
+  });
+
+  it('holds a fleet rider\'s earning when the company has no account, even if the rider has one', async () => {
+    db.riderEarning.findUniqueOrThrow.mockResolvedValue(earning(null));
+    payee({ id: 'rb1', accountNumber: '1' }, { bankAccount: null });
+    ps.verifyTransfer.mockResolvedValue(null);
+    db.riderEarning.update.mockResolvedValue({});
+    await dispatchRiderEarning('re1');
+    expect(ps.initiateTransfer).not.toHaveBeenCalled();
+    expect(db.riderEarning.update.mock.calls[0][0].data.status).toBe('PENDING');
+  });
+
   it('does not send again when Paystack already has a transfer with that reference', async () => {
     db.riderEarning.findUniqueOrThrow.mockResolvedValue(earning({ id: 'rb1', accountNumber: '1' }));
+    payee({ id: 'rb1', accountNumber: '1' });
     ps.verifyTransfer.mockResolvedValue({ status: 'success', transfer_code: 'TRF_1', reference: 'rider_ref' });
     db.riderEarning.update.mockResolvedValue({});
     await dispatchRiderEarning('re1');

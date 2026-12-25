@@ -43,6 +43,7 @@ export default function EarningsPage() {
 function EarningsContent() {
   const [data, setData] = useState<RiderEarningsResponse | null>(null);
   const [hasAccount, setHasAccount] = useState<boolean | null>(null);
+  const [company, setCompany] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,7 +53,10 @@ function EarningsContent() {
       .catch((e) => setError(e instanceof Error ? e.message : 'Could not load your earnings.'));
     bankApi
       .getAccount()
-      .then((a) => setHasAccount(!!a))
+      .then((a) => {
+        setHasAccount(!!a.account);
+        setCompany(a.managedByCompany ? (a.companyName ?? 'your company') : null);
+      })
       .catch(() => setHasAccount(null));
   }, []);
 
@@ -65,7 +69,13 @@ function EarningsContent() {
         </p>
       </div>
 
-      {hasAccount === false && (
+      {company && (
+        <div className="p-4 rounded-lg bg-muted border border-border text-sm text-muted-foreground">
+          Your delivery pay is sent to {company}, which settles with you. {hasAccount === false && 'It has not added its bank account yet, so payments wait until it does.'}
+        </div>
+      )}
+
+      {!company && hasAccount === false && (
         <div className="p-4 rounded-lg bg-amber-100/50 border border-amber-300/50 text-sm text-amber-800">
           You have not added a bank account yet, so we cannot pay you.{' '}
           <Link href="/dashboard/profile" className="font-semibold underline">

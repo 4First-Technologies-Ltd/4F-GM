@@ -7,11 +7,17 @@ import { useAuth } from '@/lib/auth-context';
 import { needsProviderConfirm, ProviderConfirm } from '@/components/auth/ProviderConfirm';
 import { Input } from '@/components/motion/input';
 import { Button } from '@/components/motion/button/base';
+import { BankSelect } from '@/components/dashboard/BankSelect';
 
-/** Profile-page card where a vendor or rider sets the bank account their payouts go to. */
+/**
+ * Profile-page card where a vendor, rider or logistics company sets the bank account their payouts go to.
+ * A rider in a company fleet only sees the company's account: the company is paid their delivery earnings.
+ */
 export function PayoutAccountSection() {
   const [account, setAccount] = useState<PayoutAccount | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [companyName, setCompanyName] = useState<string | null>(null);
+  const [managed, setManaged] = useState(false);
   const [banks, setBanks] = useState<BankOption[]>([]);
   const [editing, setEditing] = useState(false);
 
@@ -27,7 +33,11 @@ export function PayoutAccountSection() {
   useEffect(() => {
     bankApi
       .getAccount()
-      .then(setAccount)
+      .then((r) => {
+        setAccount(r.account);
+        setManaged(r.managedByCompany);
+        setCompanyName(r.companyName);
+      })
       .catch(() => {})
       .finally(() => setLoaded(true));
   }, []);
@@ -76,6 +86,13 @@ export function PayoutAccountSection() {
         The bank account your earnings are paid into. We confirm the account name with your bank.
       </p>
 
+      {managed && (
+        <p className="text-sm text-muted-foreground mb-4">
+          You ride for {companyName ?? 'a logistics company'}, which receives your delivery pay. Its bank account is used,
+          so you do not add your own.
+        </p>
+      )}
+
       {loaded && account && !editing && (
         <div className="rounded-lg border border-border p-4 mb-4">
           <p className="text-sm font-medium text-foreground">{account.accountName}</p>
@@ -85,10 +102,14 @@ export function PayoutAccountSection() {
         </div>
       )}
       {loaded && !account && !editing && (
-        <p className="text-sm text-muted-foreground mb-4">No payout account yet. Add one to get paid.</p>
+        <p className="text-sm text-muted-foreground mb-4">
+          {managed
+            ? 'Your company has not added its bank account yet. Your pay is held until it does.'
+            : 'No payout account yet. Add one to get paid.'}
+        </p>
       )}
 
-      {!editing && (
+      {!editing && !managed && (
         <div className="flex items-center gap-2">
           <Button type="button" variant="primary" size="sm" onClick={() => setEditing(true)} disabled={!loaded}>
             {account ? 'Change account' : 'Add bank account'}
@@ -105,23 +126,10 @@ export function PayoutAccountSection() {
       {editing && (
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
-            <label htmlFor="payout-bank" className="block text-sm font-medium text-foreground mb-2">
+            <label className="block text-sm font-medium text-foreground mb-2">
               Bank
             </label>
-            <select
-              id="payout-bank"
-              value={bankCode}
-              onChange={(e) => setBankCode(e.target.value)}
-              disabled={saving}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-            >
-              <option value="">Select your bank</option>
-              {banks.map((b) => (
-                <option key={b.code} value={b.code}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            <BankSelect banks={banks} value={bankCode} onChange={setBankCode} disabled={saving} />
           </div>
           <Input
             label="Account number"

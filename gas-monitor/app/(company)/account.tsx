@@ -11,6 +11,7 @@ import { HelpLink } from '@/components/help-link';
 import { SafetyLink } from '@/components/safety-link';
 import { PrivacyLink } from '@/components/privacy-link';
 import { SwitchRoleLink } from '@/components/role-switcher';
+import { PayoutAccountCard } from '@/components/payout-account';
 
 const C = {
   bg: '#EDF7ED', card: '#FFFFFF', border: '#E0EEE0', text: '#1A2E1A', muted: '#7A9A7A',
@@ -56,6 +57,7 @@ export default function CompanyAccountScreen() {
             <Text style={s.muted}>{company.phone}</Text>
           </View>
         )}
+        {company && <PayoutAccountCard />}
         <TouchableOpacity style={s.signOut} onPress={signOut} activeOpacity={0.85}>
           <Text style={s.signOutText}>Sign Out</Text>
         </TouchableOpacity>

@@ -18,7 +18,7 @@ const C = {
 };
 
 /**
- * The bank account a vendor or rider is paid into. The account name is resolved
+ * The bank account a vendor, independent rider or logistics company is paid into. The account name is resolved
  * by the bank, and a change needs the account password (the backend enforces it).
  */
 export function PayoutAccountCard() {
@@ -32,13 +32,27 @@ export function PayoutAccountCard() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [search, setSearch] = useState('');
+  // A fleet rider is paid through their company: they see its account and cannot change it.
+  const [companyName, setCompanyName] = useState<string | null>(null);
+  const managed = companyName !== null;
+  const shownBanks = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? banks.filter((b) => b.name.toLowerCase().includes(q)) : banks;
+  }, [banks, search]);
 
   // An account made with Google or Apple has no password: it confirms by signing in again.
   const [user, setUser] = useState<ApiUser | null>(null);
   const viaProvider = needsProviderReauth(user);
 
   useEffect(() => {
-    bankApi.getAccount().then(setAccount).catch(() => {}).finally(() => setLoaded(true));
+    bankApi.getAccount()
+      .then((r) => {
+        setAccount(r.account);
+        setCompanyName(r.managedByCompany ? (r.companyName ?? 'your company') : null);
+      })
+      .catch(() => {})
+      .finally(() => setLoaded(true));
     getSavedUser<ApiUser>().then(setUser).catch(() => {});
   }, []);
 
@@ -83,11 +97,21 @@ export function PayoutAccountCard() {
               <Text style={s.acctSub}>{account.bankName} · ••••{account.last4}</Text>
             </View>
           ) : (
-            <Text style={s.sub}>No payout account yet. Add one to get paid.</Text>
+            <Text style={s.sub}>
+              {managed
+                ? 'Your company has not added its bank account yet. Your pay is held until it does.'
+                : 'No payout account yet. Add one to get paid.'}
+            </Text>
           )}
-          <TouchableOpacity style={s.btn} onPress={() => setEditing(true)} activeOpacity={0.85}>
-            <Text style={s.btnText}>{account ? 'Change account' : 'Add bank account'}</Text>
-          </TouchableOpacity>
+          {managed ? (
+            <Text style={s.sub}>
+              You ride for {companyName}, which receives your delivery pay. Its bank account is used, so you do not add your own.
+            </Text>
+          ) : (
+            <TouchableOpacity style={s.btn} onPress={() => setEditing(true)} activeOpacity={0.85}>
+              <Text style={s.btnText}>{account ? 'Change account' : 'Add bank account'}</Text>
+            </TouchableOpacity>
+          )}
         </>
       ) : (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -138,26 +162,38 @@ export function PayoutAccountCard() {
         </KeyboardAvoidingView>
       )}
 
-      <Modal visible={pickBank} animationType="slide" onRequestClose={() => setPickBank(false)}>
+      <Modal visible={pickBank} animationType="slide" onRequestClose={() => { setPickBank(false); setSearch(''); }}>
         <View style={s.modal}>
           <Text style={s.title}>Choose your bank</Text>
+          <TextInput
+            style={[s.input, { marginBottom: 8 }]}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search for your bank"
+            placeholderTextColor={C.muted}
+            autoCorrect={false}
+            autoCapitalize="none"
+            clearButtonMode="while-editing"
+          />
           {banks.length === 0 ? (
             <ActivityIndicator color={C.accent} />
           ) : (
             <FlatList
-              data={banks}
+              data={shownBanks}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={<Text style={s.sub}>No bank matches "{search}".</Text>}
               keyExtractor={(b) => b.code}
               renderItem={({ item }) => (
                 <TouchableOpacity
                   style={s.row}
-                  onPress={() => { setBank(item); setPickBank(false); }}
+                  onPress={() => { setBank(item); setPickBank(false); setSearch(''); }}
                 >
                   <Text style={{ color: C.text }}>{item.name}</Text>
                 </TouchableOpacity>
               )}
             />
           )}
-          <TouchableOpacity onPress={() => setPickBank(false)} style={{ alignItems: 'center', padding: 16 }}>
+          <TouchableOpacity onPress={() => { setPickBank(false); setSearch(''); }} style={{ alignItems: 'center', padding: 16 }}>
             <Text style={{ color: C.muted }}>Close</Text>
           </TouchableOpacity>
         </View>

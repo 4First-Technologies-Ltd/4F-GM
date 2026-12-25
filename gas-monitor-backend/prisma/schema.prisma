@@ -511,6 +511,7 @@ model LogisticsCompany {
   updatedAt   DateTime       @updatedAt
   riders      RiderProfile[]
   invites     FleetInvite[]
+  bankAccount CompanyBankAccount?
 
   @@map("logistics_companies")
 }
@@ -1481,6 +1482,23 @@ model RiderBankAccount {
   updatedAt             DateTime     @updatedAt
 
   @@map("rider_bank_accounts")
+}
+
+/// The payout account of a logistics company. Delivery pay of every rider in its fleet
+/// goes here (lib/riderPayouts.ts); those riders cannot set an account of their own.
+model CompanyBankAccount {
+  id                    String           @id @default(uuid())
+  companyId             String           @unique
+  company               LogisticsCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  bankCode              String
+  bankName              String
+  accountNumber         String
+  accountName           String
+  paystackRecipientCode String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  @@map("company_bank_accounts")
 }
 
 enum EarningStatus {

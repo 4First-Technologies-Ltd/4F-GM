@@ -480,8 +480,8 @@ export default function ProfilePage() {
       {/* Rider details (Riders only) */}
       {user.role === 'RIDER' && <RiderDetailsSection />}
 
-      {/* Payout account (Vendors and riders) */}
-      {(user.role === 'VENDOR' || user.role === 'RIDER') && <PayoutAccountSection />}
+      {/* Payout account (Vendors, riders and logistics companies) */}
+      {(user.role === 'VENDOR' || user.role === 'RIDER' || user.role === 'LOGISTICS_COMPANY') && <PayoutAccountSection />}
 
       {/* Company details (Logistics companies only) */}
       {user.role === 'LOGISTICS_COMPANY' && <CompanyDetailsSection />}
