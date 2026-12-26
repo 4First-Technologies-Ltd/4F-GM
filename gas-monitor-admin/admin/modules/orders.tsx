@@ -32,6 +32,15 @@ const data = createDataSource<OrderRow>({
   supports: { get: true }
 });
 
+/** What was bought and what each line cost. Orders from before carts have no lines: the total less delivery. */
+function itemLines(o: OrderRow) {
+  if (o.items?.length) {
+    return o.items.map((i) => ({ key: i.id, label: `${i.label} × ${i.quantity}`, amount: i.lineTotal }));
+  }
+  const label = o.quantity > 1 ? `${o.cylinderSize} × ${o.quantity}` : o.cylinderSize;
+  return [{ key: o.id, label, amount: o.totalAmount + o.discountAmount - (o.deliveryFee ?? 0) }];
+}
+
 export const ordersModule: ResourceConfig<OrderRow> = {
   resource: 'orders',
   label: 'Orders',
@@ -61,15 +70,33 @@ export const ordersModule: ResourceConfig<OrderRow> = {
       accessor: (o) => o.vendor?.businessName ?? o.supplierName,
       priority: 2
     },
-    { key: 'cylinderSize', header: 'Items', accessor: (o) => (o.quantity > 1 ? `${o.cylinderSize} × ${o.quantity}` : o.cylinderSize), priority: 3 },
+    {
+      key: 'cylinderSize',
+      header: 'Items',
+      accessor: (o) => itemLines(o).map((l) => `${l.label}: ${formatNaira(l.amount)}`).join(', '),
+      priority: 2,
+      render: (o) =>
+        itemLines(o).map((l) => (
+          <span key={l.key} style={{ display: 'block', whiteSpace: 'nowrap' }}>
+            {l.label} <span className="adm-muted">{formatNaira(l.amount)}</span>
+          </span>
+        ))
+    },
     { key: 'quantity', header: 'Qty', accessor: (o) => o.quantity, type: 'number', priority: 3 },
+    { key: 'deliveryFee', header: 'Delivery fee', accessor: (o) => o.deliveryFee, type: 'currency', priority: 1 },
     {
       key: 'totalAmount',
       header: 'Total',
       accessor: (o) => o.totalAmount,
       type: 'currency',
       sortable: true,
-      priority: 1
+      priority: 1,
+      render: (o) => (
+        <>
+          {formatNaira(o.totalAmount)}
+          {o.discountAmount > 0 && <span className="adm-td-sub">after {formatNaira(o.discountAmount)} discount</span>}
+        </>
+      )
     },
     {
       key: 'rider',
