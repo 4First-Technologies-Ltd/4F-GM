@@ -26,7 +26,11 @@ const SORTABLE = ['createdAt', 'totalAmount', 'status'] as const;
 const LIST_INCLUDE = {
   consumer: { select: { id: true, name: true, email: true } },
   vendor: { select: { id: true, businessName: true } },
-  rider: { select: { id: true, phone: true, user: { select: { name: true } } } }
+  rider: { select: { id: true, phone: true, user: { select: { name: true } } } },
+  items: {
+    select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true },
+    orderBy: { createdAt: 'asc' }
+  }
 } as const;
 
 router.get(
@@ -104,8 +108,7 @@ router.get(
       where: { id: req.params.id },
       include: {
         ...LIST_INCLUDE,
-        listing: { select: { id: true, gasType: true, customName: true, pricePerKg: true } },
-        items: { select: { id: true, listingId: true, kind: true, label: true, quantity: true, unitPrice: true, lineTotal: true, swap: true }, orderBy: { createdAt: 'asc' } }
+        listing: { select: { id: true, gasType: true, customName: true, pricePerKg: true } }
       }
     });
     if (!order) {

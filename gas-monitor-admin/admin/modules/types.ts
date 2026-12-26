@@ -145,13 +145,15 @@ export interface OrderRow {
   /** Size label; for a cart, a summary of its lines (see items). */
   cylinderSize: string;
   quantity: number;
-  /** Cart lines (detail view only; absent on orders from before carts). */
+  /** Cart lines (empty on orders from before carts). */
   items?: { id: string; kind: 'GAS' | 'ACCESSORY'; label: string; quantity: number; unitPrice: number; lineTotal: number; swap?: boolean }[];
   /** Cylinder swap: the rider collects the customer's empty at the door. Outcome COLLECTED, or NOT_RETURNED (cancelled, gas refunded). */
   hasSwap?: boolean;
   swapOutcome?: 'COLLECTED' | 'NOT_RETURNED' | null;
   emptiesCollectedAt?: string | null;
   totalAmount: number;
+  /** Paid by 4FG: totalAmount = items + deliveryFee - discountAmount. */
+  discountAmount: number;
   deliveryAddress: string;
   status: OrderStatus;
   supplierName: string | null;
