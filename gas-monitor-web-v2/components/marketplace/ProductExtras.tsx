@@ -168,7 +168,7 @@ function MiniCard({ l }: { l: Listing }) {
       )}
       <div className="p-3">
         <p className="line-clamp-2 text-sm font-medium">{l.title}</p>
-        <p className="mt-1 truncate text-xs text-muted-foreground">{l.vendor}</p>
+        <p className="mt-1 break-words text-xs text-muted-foreground">{l.vendor}</p>
         <p className="mt-1 text-sm font-semibold">{priceLabel(l)}</p>
         {l.distanceKm != null && <p className="text-xs text-muted-foreground">{l.distanceKm < 1 ? `${Math.round(l.distanceKm * 1000)} m` : `${l.distanceKm.toFixed(1)} km`} away</p>}
       </div>

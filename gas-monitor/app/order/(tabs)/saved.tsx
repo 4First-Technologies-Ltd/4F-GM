@@ -9,6 +9,7 @@ import { IconSymbol } from '@/components/ui/icon-symbol';
 import { savedApi, type SavedListing } from '@/lib/api';
 import { fmtPrice, initialsOf } from '@/app/order/_shared';
 import { MyAlerts } from '@/components/my-alerts';
+import { sellerOf } from '@/lib/seller';
 
 const C = {
   bg: '#EDF7ED',
@@ -126,8 +127,8 @@ export default function SavedItemsScreen() {
                   )}
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={s.name} numberOfLines={1}>{item.vendor.businessName}</Text>
-                  <Text style={s.address} numberOfLines={1}>{item.vendor.businessAddress}</Text>
+                  <Text style={s.name}>{sellerOf(item).name}</Text>
+                  <Text style={s.address} numberOfLines={2}>{sellerOf(item).address}</Text>
                 </View>
                 <View style={[s.openBadge, { backgroundColor: item.inStock ? C.accentLight : '#FFF0F0' }]}>
                   <Text style={[s.openText, { color: item.inStock ? C.accent : C.red }]}>

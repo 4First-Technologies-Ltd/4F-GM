@@ -17,6 +17,7 @@ import { AccessoryForm, ACCESSORY_CATEGORY_LABEL } from '@/components/accessory-
 import { getSavedUser } from '@/lib/storage';
 import type { ApiUser } from '@/lib/api';
 import { useDrawer } from './_layout';
+import { useBackStep } from '@/hooks/use-back-step';
 import { MAX_SIZES, MAX_SIZE_KG, MIN_SIZE_KG, PRESET_SIZES_KG, inRange, kgFromSize, sizeLabel, tidySizes } from '@/lib/cylinderSizes';
 
 const C = {
@@ -510,6 +511,9 @@ export default function ListingsScreen() {
   // A business billed by subscription sells accessories and services, not gas.
   const [gasAllowed, setGasAllowed] = useState(true);
 
+  const closeForm = useCallback(() => { setView('list'); setEditTarget(null); }, []);
+  useBackStep(view === 'form', closeForm);
+
   /** The same product at the business's other branches. */
   const copiesOf = (l: GasListing | null) => (l?.copyGroupId ? listings.filter((x) => x.copyGroupId === l.copyGroupId && x.id !== l.id) : []);
 
@@ -669,7 +673,7 @@ export default function ListingsScreen() {
           branches={branches}
           existing={editTarget}
           copies={copiesOf(editTarget).length}
-          onCancel={() => { setView('list'); setEditTarget(null); }}
+          onCancel={closeForm}
           onSaved={(saved, copiesUpdated) => {
             if (copiesUpdated) void loadListings();
             else setListings((prev) => [...saved.filter((x) => !prev.some((l) => l.id === x.id)), ...prev.map((l) => saved.find((x) => x.id === l.id) ?? l)]);
@@ -686,7 +690,7 @@ export default function ListingsScreen() {
           copies={copiesOf(editTarget).length}
           unorderable={editTarget?.unorderableSizes ?? []}
           onSubmit={handleSubmit}
-          onCancel={() => { setView('list'); setEditTarget(null); }}
+          onCancel={closeForm}
           loading={formLoading}
           apiErr={formApiErr}
         />
