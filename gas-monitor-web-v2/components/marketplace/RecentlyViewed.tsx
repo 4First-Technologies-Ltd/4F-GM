@@ -36,7 +36,7 @@ export function RecentlyViewed() {
               )}
               <div className="p-2.5">
                 <p className="line-clamp-2 text-sm font-medium">{i.title}</p>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground">{i.vendor}</p>
+                <p className="mt-0.5 break-words text-xs text-muted-foreground">{i.vendor}</p>
                 {i.priceLabel && <p className="mt-0.5 text-sm font-semibold">{i.priceLabel}</p>}
               </div>
             </Link>

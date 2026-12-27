@@ -764,7 +764,7 @@ function AccessoryCard({ item }: { item: Listing }) {
           <p className="mt-2 text-xl font-bold">{item.price != null ? formatNaira(item.price) : '—'}</p>
           <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="flex min-w-0 items-center gap-1">
-              <span className="truncate">{item.vendor}</span>
+              <span className="break-words">{item.vendor}</span>
               {item.verified && <Check size={10} className="shrink-0 text-green-600" aria-label="Verified" />}
             </span>
             <span className="flex shrink-0 items-center gap-1">

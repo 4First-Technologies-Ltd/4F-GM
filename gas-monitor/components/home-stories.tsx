@@ -15,6 +15,7 @@ import {
   type ListingGasType,
   type StoryId,
 } from '@/lib/homeContent';
+import { sellerOf } from '@/lib/seller';
 
 const C = {
   card: '#FFFFFF',
@@ -153,7 +154,7 @@ function Listings({
       {items.map((l) => (
         <View key={l.id} style={s.listing}>
           <View style={{ flex: 1 }}>
-            <Text style={s.listingName} numberOfLines={1}>{l.vendor.businessName}</Text>
+            <Text style={s.listingName}>{sellerOf(l).name}</Text>
             <Text style={s.listingNote}>{note(l)}</Text>
           </View>
           <TouchableOpacity style={s.orderBtn} onPress={() => onOrder(l.id)} activeOpacity={0.85}>

@@ -1,5 +1,5 @@
 import { track } from '@/lib/analytics';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   Platform, ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Alert, Image,
@@ -8,6 +8,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { IconSymbol } from '@/components/ui/icon-symbol';
+import { useBackStep } from '@/hooks/use-back-step';
+import { sellerOf } from '@/lib/seller';
 import { MarketFilterSheet } from '@/components/market-filter-sheet';
 import { addToCart, cartCount, useCart } from '@/lib/cart';
 import { SwapTerms } from '@/components/swap-terms';
@@ -173,15 +175,16 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
         })),
       ]
     : baseOptions;
-  const name = l.vendor.businessName;
+  const seller = sellerOf(l);
+  const name = seller.name;
   return {
     id: l.id,
     options,
     name,
     types: [TYPE_BY_GAS[l.gasType] ?? 'other'],
-    address: l.vendor.businessAddress,
-    lat: l.vendor.lat ?? NaN,
-    lng: l.vendor.lng ?? NaN,
+    address: seller.address,
+    lat: seller.lat,
+    lng: seller.lng,
     sizes: baseOptions.map((o) => o.size),
     swapEnabled,
     // Hours and the vendor's pause switch are decided by the server (Lagos time).
@@ -189,7 +192,7 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
     hours: !l.inStock ? 'Out of stock' : l.availability && l.availability.label !== 'Open' ? l.availability.label : null,
     // Customer rating, once a supplier has any visible reviews.
     rating: l.vendor.rating?.count ? l.vendor.rating.average : null,
-    initials: name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+    initials: l.vendor.businessName.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
     color: AVATAR_COLORS[i % AVATAR_COLORS.length],
     logoUrl: l.vendor.logoUrl,
     imageUrl: l.imageUrl,
@@ -209,7 +212,8 @@ function toSupplier(l: MarketplaceListing, i: number): Supplier {
 
 /** An accessory as a one-option card: the order form then works as for gas, by quantity. */
 function toAccessory(l: MarketplaceListing, i: number): Supplier {
-  const name = l.vendor.businessName;
+  const seller = sellerOf(l);
+  const name = seller.name;
   const price = Math.round(l.price ?? 0);
   const title = l.title?.trim() || 'Accessory';
   const soldOut = !l.inStock || (l.stockQty != null && l.stockQty <= 0);
@@ -218,9 +222,9 @@ function toAccessory(l: MarketplaceListing, i: number): Supplier {
     options: [{ size: ACCESSORY_SIZE, price, label: title, sub: l.brand ?? '' }],
     name,
     types: ['accessory'],
-    address: l.vendor.businessAddress,
-    lat: l.vendor.lat ?? NaN,
-    lng: l.vendor.lng ?? NaN,
+    address: seller.address,
+    lat: seller.lat,
+    lng: seller.lng,
     sizes: [],
     isOpen: !soldOut && (l.availability?.openNow ?? true),
     hours: soldOut
@@ -229,7 +233,7 @@ function toAccessory(l: MarketplaceListing, i: number): Supplier {
         ? `Only ${l.stockQty} left`
         : l.availability && l.availability.label !== 'Open' ? l.availability.label : null,
     rating: l.vendor.rating?.count ? l.vendor.rating.average : null,
-    initials: name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
+    initials: l.vendor.businessName.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase(),
     color: AVATAR_COLORS[i % AVATAR_COLORS.length],
     logoUrl: l.vendor.logoUrl,
     imageUrl: l.imageUrl,
@@ -284,7 +288,7 @@ function AccessoryCard({
         <Text style={s.accTitle} numberOfLines={2}>{acc.title}</Text>
         <Text style={s.accPrice}>{fmtPrice(acc.price)}</Text>
         <View style={s.accFoot}>
-          <Text style={s.accSeller} numberOfLines={1}>{supplier.name}{supplier.verified ? ' ✓' : ''}</Text>
+          <Text style={s.accSeller}>{supplier.name}{supplier.verified ? ' ✓' : ''}</Text>
           <Text style={s.accSeller}>{supplier.rating != null ? `⭐ ${supplier.rating}` : 'New'}</Text>
         </View>
         {distance !== null && <Text style={s.accSeller}>{fmtDist(distance)} away</Text>}
@@ -319,9 +323,9 @@ function SupplierCard({
         </View>
 
         <View style={{ flex: 1 }}>
-          <Text style={s.supplierName} numberOfLines={1}>{supplier.name}</Text>
+          <Text style={s.supplierName}>{supplier.name}</Text>
           {supplier.featured && <Text style={s.featuredTag}>★ Featured</Text>}
-          <Text style={s.supplierAddress} numberOfLines={1}>
+          <Text style={s.supplierAddress} numberOfLines={2}>
             {supplier.address}
           </Text>
           <View style={s.typeBadgeRow}>
@@ -506,7 +510,12 @@ export default function SuppliersScreen() {
   const chips = chipsFor(marketFilters);
   const suggestions = suggestionsFor(suppliersWithDist, search);
 
+  // True when the order form was opened from another screen (home, Saved, an alert):
+  // back then returns there, not to a supplier list the customer never saw.
+  const openedByLink = useRef(false);
+
   function selectSupplier(supplier: (typeof filtered)[0]) {
+    openedByLink.current = false;
     // Remembered on this phone for "Recently viewed".
     void recordView({
       id: supplier.id,
@@ -539,13 +548,25 @@ export default function SuppliersScreen() {
     setSelectedSupplier(null);
   }
 
+  /** The order form's back, for both the header arrow and Android's button. */
+  const leaveOrderForm = useCallback(() => {
+    const returnToCaller = openedByLink.current && router.canGoBack();
+    openedByLink.current = false;
+    backToSuppliers();
+    if (returnToCaller) router.back();
+  }, []);
+  useBackStep(screen === 'order', leaveOrderForm);
+
   // Opened from the Saved tab: show that supplier's order form straight away. The param is
   // cleared once used, so tapping the same saved item again later opens it again.
   useEffect(() => {
     if (!listingId || listState !== 'ok') return;
     router.setParams({ listingId: undefined });
     const sup = suppliersWithDist.find((x) => x.id === listingId);
-    if (sup) selectSupplier(sup);
+    if (sup) {
+      selectSupplier(sup);
+      openedByLink.current = true;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listingId, listState]);
 
@@ -802,7 +823,7 @@ export default function SuppliersScreen() {
               {search.trim() ? (
                 suggestions.map((sg) => (
                   <TouchableOpacity key={`${sg.kind}:${sg.label}`} style={s.suggestItem} onPress={() => runSearch(sg.label)} activeOpacity={0.7}>
-                    <Text style={s.suggestItemText} numberOfLines={1}>{sg.label}</Text>
+                    <Text style={s.suggestItemText}>{sg.label}</Text>
                     <Text style={s.suggestItemKind}>{sg.kind}</Text>
                   </TouchableOpacity>
                 ))
@@ -816,7 +837,7 @@ export default function SuppliersScreen() {
                   </View>
                   {recentSearches.map((r) => (
                     <TouchableOpacity key={r} style={s.suggestItem} onPress={() => runSearch(r)} activeOpacity={0.7}>
-                      <Text style={s.suggestItemText} numberOfLines={1}>{r}</Text>
+                      <Text style={s.suggestItemText}>{r}</Text>
                     </TouchableOpacity>
                   ))}
                 </>
@@ -913,7 +934,7 @@ export default function SuppliersScreen() {
                   {suggestion.options.map((o) => (
                     <TouchableOpacity key={o.listingId} style={s.suggestRow} activeOpacity={0.7} onPress={() => pickSuggestion(o)}>
                       <View style={{ flex: 1 }}>
-                        <Text style={s.suggestName} numberOfLines={1}>{o.vendorName}{o.branchName ? ` · ${o.branchName}` : ''}</Text>
+                        <Text style={s.suggestName}>{o.vendorName}{o.branchName ? ` · ${o.branchName}` : ''}</Text>
                         <Text style={s.suggestSub}>{o.previous ? 'You have ordered here before' : o.city ?? 'Available now'}</Text>
                       </View>
                       <Text style={s.suggestPrice}>{fmtPrice(o.total)}</Text>
@@ -940,7 +961,7 @@ export default function SuppliersScreen() {
                   return (
                     <TouchableOpacity key={r.id} style={[s.recentCard, cardShadow]} onPress={() => selectSupplier(sup)} activeOpacity={0.85}>
                       {r.image ? <Image source={{ uri: r.image }} style={s.recentImg} /> : <View style={[s.recentImg, { backgroundColor: C.accentLight }]} />}
-                      <Text style={s.recentName} numberOfLines={2}>{r.title}</Text>
+                      <Text style={s.recentName}>{r.title}</Text>
                       <Text style={s.recentPrice}>{r.priceLabel}</Text>
                     </TouchableOpacity>
                   );
@@ -987,7 +1008,7 @@ export default function SuppliersScreen() {
       <StatusBar style="dark" />
 
       <View style={s.header}>
-        <TouchableOpacity style={s.backBtn} onPress={backToSuppliers} activeOpacity={0.7}
+        <TouchableOpacity style={s.backBtn} onPress={leaveOrderForm} activeOpacity={0.7} accessibilityLabel="Back"
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <IconSymbol name="chevron.left" size={22} color={C.accent} />
         </TouchableOpacity>

@@ -1634,7 +1634,16 @@ export interface MarketplaceListing {
   distanceKm?: number | null;
   /** Open right now (opening hours + the vendor's pause switch), decided by the server. Older servers omit it. */
   availability?: { status: 'OPEN' | 'CLOSED' | 'PAUSED'; openNow: boolean; label: string; opensAt?: string };
-  branch?: { id: string; name: string; hours?: { day: string; hours: string }[] | null } | null;
+  branch?: {
+    id: string;
+    name: string;
+    /** The branch seeded from the business address. */
+    isMain?: boolean;
+    address?: string;
+    lat?: number | null;
+    lng?: number | null;
+    hours?: { day: string; hours: string }[] | null;
+  } | null;
   vendor: {
     id: string;
     logoUrl: string | null;

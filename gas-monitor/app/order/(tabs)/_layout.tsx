@@ -16,6 +16,8 @@ export default function OrderLayout() {
   const bottom = Math.max(useSafeAreaInsets().bottom, 10);
   return (
     <Tabs
+      // Back retraces the tabs the customer visited; the default jumps to Suppliers, then out.
+      backBehavior="fullHistory"
       screenOptions={{
         headerShown: false,
         tabBarButton: HapticTab,

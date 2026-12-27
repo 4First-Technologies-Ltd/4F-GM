@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, ScrollView, StyleSheet, Platform, Switch, TouchableOpacity, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { useSensorReading } from '@/hooks/use-sensor-reading';
 import { useDeviceConfig } from '@/hooks/use-device-config';
+import { useBackStep } from '@/hooks/use-back-step';
 
 const C = {
   bg: '#EDF7ED',
@@ -48,6 +49,9 @@ export default function DeviceScreen() {
   const [minimumLevelInput, setMinimumLevelInput] = useState('1');
   const [oldPasswordInput, setOldPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
+
+  const closeConfigForm = useCallback(() => setConfigMode('view'), []);
+  useBackStep(configMode !== 'view', closeConfigForm);
 
   // Fetch sensor reading once on mount. Periodic polling only when the user
   // explicitly opts in via Auto-sync — each poll costs a real USSD SMS, so the
