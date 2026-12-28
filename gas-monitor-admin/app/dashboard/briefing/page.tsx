@@ -177,7 +177,7 @@ export default function BriefingPage() {
           <StatGrid>
             <StatCard label="Owed to vendors" value={formatNaira(m.money.owedToVendors)} href="/dashboard/payouts" />
             <StatCard label="Paid out that day" value={formatNaira(m.money.paidOut)} />
-            <StatCard label="Commission earned" value={formatNaira(m.money.commission)} />
+            <StatCard label="Commission earned" value={formatNaira(m.money.commission)} caption="Vendors and riders" />
             <StatCard label="Payouts needing attention" value={formatNumber(m.money.payoutsNeedingAttention)} actionable={m.money.payoutsNeedingAttention > 0} href="/dashboard/payouts?tab=payouts" />
           </StatGrid>
 

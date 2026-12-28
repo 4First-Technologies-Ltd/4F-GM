@@ -553,6 +553,8 @@ export interface PayoutSummary {
   inPayout: number;
   paid: number;
   commissionEarned: number;
+  riderCommissionEarned?: number;
+  totalCommissionEarned?: number;
   grossVolume: number;
   payoutsNeedingAttention: number;
   minimumPayout: number;
@@ -577,6 +579,7 @@ export interface EarningRow {
   commissionPercent: number;
   commissionAmount: number;
   netAmount: number;
+  riderCommission?: number;
   status: EarningStatus;
   payoutId: string | null;
   createdAt: string;

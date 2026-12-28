@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAdminSession } from '@/lib/admin-session-context';
 import { getJson } from '@/admin/data/source';
-import { formatNaira, formatNairaCompact, formatNumber, formatRelative, shortId } from '@/admin/primitives/format';
+import { formatNaira, formatNumber, formatRelative, shortId } from '@/admin/primitives/format';
 import { StatCard, StatGrid } from '@/admin/primitives/stat-card';
 import { StatusBadge } from '@/admin/primitives/status-badge';
 import { ErrorState, InlineError, LoadingBlock } from '@/admin/primitives/states';
@@ -128,8 +128,7 @@ export default function OverviewPage() {
         <StatGrid>
           <StatCard
             label="Confirmed revenue"
-            value={stats ? formatNairaCompact(stats.revenue) : '—'}
-            valueTitle={stats ? formatNaira(stats.revenue) : undefined}
+            value={stats ? formatNaira(stats.revenue) : '—'}
             caption="Confirmed and delivered orders"
             icon={<IconWallet />}
             loading={!stats}
