@@ -20,18 +20,6 @@ export function formatNaira(amount: unknown): string {
   }).format(n);
 }
 
-/**
- * Compact form for stat cards only — never for table cells, where operators
- * compare exact figures. Pair with the precise value in a `title`.
- */
-export function formatNairaCompact(amount: unknown): string {
-  const n = Number(amount);
-  if (!Number.isFinite(n)) return EMPTY;
-  if (Math.abs(n) >= 1_000_000) return `₦${(n / 1_000_000).toFixed(1)}M`;
-  if (Math.abs(n) >= 10_000) return `₦${Math.round(n / 1_000)}k`;
-  return formatNaira(n);
-}
-
 export function formatNumber(value: unknown): string {
   const n = Number(value);
   return Number.isFinite(n) ? n.toLocaleString(LOCALE) : EMPTY;

@@ -10,7 +10,7 @@ import { StatGrid, StatCard } from '@/admin/primitives/stat-card';
 import { ConfirmDialog, Modal } from '@/admin/primitives/dialog';
 import { StatusBadge } from '@/admin/primitives/status-badge';
 import { EmptyState, ErrorState, ForbiddenState, LoadingBlock, LoadingState } from '@/admin/primitives/states';
-import { formatNaira, formatNairaCompact } from '@/admin/primitives/format';
+import { formatNaira } from '@/admin/primitives/format';
 import { Can, usePermission } from '@/admin/permissions/use-permission';
 import type { BankOption, PayoutRow, PayoutSummary, RiderPayoutRow, VendorBalanceRow } from '@/admin/modules/types';
 
@@ -114,21 +114,21 @@ function PayoutsView() {
         <StatGrid>
           <StatCard
             label="Owed to vendors"
-            value={formatNairaCompact(summary?.available)}
+            value={formatNaira(summary?.available)}
             valueTitle={summary ? formatNaira(summary.available) : undefined}
             caption={summary ? `${summary.availableCount} delivered order${summary.availableCount === 1 ? '' : 's'}` : undefined}
             loading={!summary}
           />
           <StatCard
             label="In flight"
-            value={formatNairaCompact(summary?.inPayout)}
+            value={formatNaira(summary?.inPayout)}
             valueTitle={summary ? formatNaira(summary.inPayout) : undefined}
             caption="Locked in a payout"
             loading={!summary}
           />
           <StatCard
             label="Paid out"
-            value={formatNairaCompact(summary?.paid)}
+            value={formatNaira(summary?.paid)}
             valueTitle={summary ? formatNaira(summary.paid) : undefined}
             loading={!summary}
           />
