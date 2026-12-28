@@ -21,6 +21,7 @@ import { startServicePayments } from './lib/services';
 import { startAutomations } from './lib/automations';
 import { startDataCollector } from './lib/dataCollector';
 import { startForecasts } from './lib/forecasts';
+import { startPayoutReconciler } from './lib/payoutReconcile';
 
 process.on('uncaughtException', (err) => {
   console.error('uncaught exception', err);
@@ -56,5 +57,6 @@ app.listen(PORT, () => {
   startAutomations();
   startDataCollector();
   startForecasts();
+  startPayoutReconciler();
   resumeCampaigns().catch((err) => console.error('[marketing] resume failed', err));
 });
