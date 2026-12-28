@@ -56,6 +56,33 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const yesNo = (v: boolean) => (v ? 'On' : 'Off');
 const coords = (lat: number | null, lng: number | null) => (lat != null && lng != null ? `${lat}, ${lng}` : null);
 
+/** The profile picture, or the person's initials when there is none or it fails to load. */
+function ProfilePicture({ name, url }: { name: string; url: string | null }) {
+  const [broken, setBroken] = useState(false);
+  const circle = { width: 72, height: 72, fontSize: 24 } as const;
+
+  if (!url || broken) {
+    const initials = name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+    return (
+      <span className="adm-avatar" style={circle} aria-label="No profile picture" role="img">
+        {initials}
+      </span>
+    );
+  }
+
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" aria-label="Open the profile picture in a new tab" style={{ flexShrink: 0 }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={`Profile picture of ${name}`}
+        onError={() => setBroken(true)}
+        style={{ ...circle, display: 'block', borderRadius: 'var(--radius-pill)', objectFit: 'cover' }}
+      />
+    </a>
+  );
+}
+
 /** One branch with its suspend / restore control (OPERATIONS and up). */
 function BranchItem({ vendorId, branch, onChanged }: { vendorId: string; branch: BranchRow; onChanged: () => void }) {
   const canSuspend = usePermission('branches.suspend');
@@ -193,6 +220,7 @@ export function UserDetailModal({
       {user && (
         <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
           <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+            <ProfilePicture key={user.avatarUrl ?? user.id} name={user.name} url={user.avatarUrl} />
             <StatusBadge value={user.role} />
             <StatusBadge value={user.isSuspended ? 'SUSPENDED' : 'ACTIVE'} />
             <StatusBadge value={user.emailVerified ? 'VERIFIED' : 'UNVERIFIED'} />
