@@ -15,7 +15,7 @@ import {
   YAxis
 } from 'recharts';
 import { getJson } from '@/admin/data/source';
-import { formatNaira, formatNairaCompact, formatNumber } from '@/admin/primitives/format';
+import { formatNaira, formatNumber } from '@/admin/primitives/format';
 import { StatCard, StatGrid } from '@/admin/primitives/stat-card';
 import { ErrorState, ForbiddenState, LoadingBlock } from '@/admin/primitives/states';
 import { usePermission } from '@/admin/permissions/use-permission';
@@ -88,7 +88,7 @@ export default function AnalyticsPage() {
       <StatGrid>
         <StatCard
           label="Total revenue"
-          value={data ? formatNairaCompact(data.totalRevenue) : '—'}
+          value={data ? formatNaira(data.totalRevenue) : '—'}
           valueTitle={data ? formatNaira(data.totalRevenue) : undefined}
           caption="Confirmed and delivered"
           loading={!data}
@@ -122,7 +122,9 @@ export default function AnalyticsPage() {
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
-                  tickFormatter={(v: number) => formatNairaCompact(v)}
+                  // Full figures need more room than the default 60px.
+                  width={100}
+                  tickFormatter={(v: number) => formatNaira(v)}
                 />
                 <YAxis
                   yAxisId="orders"

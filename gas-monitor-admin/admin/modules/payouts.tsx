@@ -229,6 +229,13 @@ export const earningsModule: ResourceConfig<EarningRow> = {
       priority: 2
     },
     {
+      key: 'totalEarnings',
+      header: 'Total earnings',
+      accessor: (e) => Math.round((e.commissionAmount + (e.riderCommission ?? 0)) * 100) / 100,
+      type: 'currency',
+      priority: 1
+    },
+    {
       key: 'net',
       header: 'Vendor earns',
       accessor: (e) => e.netAmount,

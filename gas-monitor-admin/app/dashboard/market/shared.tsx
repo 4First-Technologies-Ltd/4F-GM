@@ -21,14 +21,9 @@ export const BASIS_LABEL: Record<string, { text: string; tone: string }> = {
   ASSUMED: { text: 'Assumed', tone: 'error' }
 };
 
-/** ₦ in short form for large market figures. */
+/** ₦ in full, never shortened to m or bn. */
 export function bigNaira(n: number | null | undefined): string {
-  if (n == null) return '—';
-  const abs = Math.abs(n);
-  if (abs >= 1e12) return `₦${(n / 1e12).toFixed(2)}tn`;
-  if (abs >= 1e9) return `₦${(n / 1e9).toFixed(2)}bn`;
-  if (abs >= 1e6) return `₦${(n / 1e6).toFixed(1)}m`;
-  return formatNaira(n);
+  return n == null ? '—' : formatNaira(n);
 }
 export const num = (n: number | null | undefined) => (n == null ? '—' : formatNumber(n));
 export const pct = (n: number | null | undefined) => (n == null ? '—' : `${n}%`);
