@@ -133,6 +133,12 @@ function PayoutsView() {
             loading={!summary}
           />
           <StatCard
+            label="4FG earnings"
+            value={summary ? formatNaira(summary.totalCommissionEarned) : '—'}
+            caption={summary ? `Vendors ${formatNaira(summary.commissionEarned)} · Riders ${formatNaira(summary.riderCommissionEarned)}` : undefined}
+            loading={!summary}
+          />
+          <StatCard
             label="Needs attention"
             value={String(summary?.payoutsNeedingAttention ?? 0)}
             caption="Pending, processing or failed payouts"

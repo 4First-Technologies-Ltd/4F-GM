@@ -7,6 +7,7 @@ import { asyncHandler } from '../../lib/asyncHandler';
 import { orderBy, paginated, parseListQuery } from '../../lib/listQuery';
 import { writeAuditLog } from '../../lib/audit';
 import { syncEarnings } from '../../lib/earnings';
+import { riderCommission } from '../../lib/platformCommission';
 import { PaystackError, listBanks, resolveAccount } from '../../lib/paystack';
 import {
   MIN_PAYOUT_NAIRA,
@@ -39,9 +40,10 @@ router.get(
   '/summary',
   requireAdmin,
   asyncHandler(async (_req, res) => {
-    const [byStatus, commission, awaiting] = await Promise.all([
+    const [byStatus, commission, riders, awaiting] = await Promise.all([
       prisma.earning.groupBy({ by: ['status'], _sum: { netAmount: true }, _count: true }),
       prisma.earning.aggregate({ _sum: { commissionAmount: true, grossAmount: true } }),
+      prisma.riderEarning.aggregate({ _sum: { deliveryFee: true, amount: true } }),
       prisma.payout.count({ where: { status: { in: ['PENDING', 'PROCESSING', 'FAILED'] } } })
     ]);
     const sumFor = (s: EarningStatus) => money(byStatus.find((r) => r.status === s)?._sum.netAmount);
@@ -53,6 +55,8 @@ router.get(
       inPayout: sumFor('IN_PAYOUT'),
       paid: sumFor('PAID'),
       commissionEarned: money(commission._sum.commissionAmount),
+      riderCommissionEarned: riderCommission(riders._sum.deliveryFee, riders._sum.amount),
+      totalCommissionEarned: money(money(commission._sum.commissionAmount) + riderCommission(riders._sum.deliveryFee, riders._sum.amount)),
       grossVolume: money(commission._sum.grossAmount),
       payoutsNeedingAttention: awaiting,
       minimumPayout: MIN_PAYOUT_NAIRA
@@ -126,14 +130,21 @@ router.get(
     const [data, total] = await Promise.all([
       prisma.earning.findMany({
         where,
-        include: { vendor: { select: { id: true, businessName: true } } },
+        include: {
+          vendor: { select: { id: true, businessName: true } },
+          order: { select: { riderEarning: { select: { deliveryFee: true, amount: true } } } }
+        },
         orderBy: orderBy(query, ['createdAt', 'netAmount', 'grossAmount'] as const, 'createdAt'),
         skip: query.skip,
         take: query.take
       }),
       prisma.earning.count({ where })
     ]);
-    return res.json(paginated(data, total, query));
+    const rows = data.map(({ order, ...e }) => ({
+      ...e,
+      riderCommission: order?.riderEarning ? riderCommission(order.riderEarning.deliveryFee, order.riderEarning.amount) : 0
+    }));
+    return res.json(paginated(rows, total, query));
   })
 );
 

@@ -211,7 +211,7 @@ export const earningsModule: ResourceConfig<EarningRow> = {
     },
     {
       key: 'commission',
-      header: 'Commission',
+      header: 'Vendor commission',
       accessor: (e) => e.commissionAmount,
       priority: 2,
       render: (e) => (
@@ -220,6 +220,13 @@ export const earningsModule: ResourceConfig<EarningRow> = {
           <span className="adm-td-sub">{e.commissionPercent}%</span>
         </>
       )
+    },
+    {
+      key: 'riderCommission',
+      header: 'Rider commission',
+      accessor: (e) => e.riderCommission ?? 0,
+      type: 'currency',
+      priority: 2
     },
     {
       key: 'net',

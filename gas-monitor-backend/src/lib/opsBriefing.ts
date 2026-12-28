@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { riderCommission } from './platformCommission';
 import { prisma } from './prisma';
 
 /**
@@ -66,7 +67,7 @@ export async function collectOpsMetrics(day: string, now = new Date()): Promise<
     awaitingRider, oldestAwaiting, stuckOut, approvedRiders,
     signups, pendingVendors, pendingRiders, oldestVendor, oldestRider,
     ticketsOpened, ticketsOpen, ticketsOverdue,
-    owed, paid, commission, payoutIssues,
+    owed, paid, commission, riderPay, payoutIssues,
     serverErrors, serverWarnings,
     campaignsSent, emailsSent,
     followUps, tasksOverdue
@@ -96,6 +97,7 @@ export async function collectOpsMetrics(day: string, now = new Date()): Promise<
     prisma.earning.aggregate({ where: { status: 'AVAILABLE' }, _sum: { netAmount: true } }),
     prisma.payout.aggregate({ where: { status: 'PAID', paidAt: inDay }, _sum: { amount: true } }),
     prisma.earning.aggregate({ where: { createdAt: inDay }, _sum: { commissionAmount: true } }),
+    prisma.riderEarning.aggregate({ where: { createdAt: inDay }, _sum: { deliveryFee: true, amount: true } }),
     prisma.payout.count({ where: { status: { in: ['FAILED', 'PENDING'] } } }),
 
     prisma.serverLog.count({ where: { level: 'ERROR', createdAt: inDay } }),
@@ -140,7 +142,7 @@ export async function collectOpsMetrics(day: string, now = new Date()): Promise<
     money: {
       owedToVendors: round(sum(owed._sum.netAmount), 2),
       paidOut: round(sum(paid._sum.amount), 2),
-      commission: round(sum(commission._sum.commissionAmount), 2),
+      commission: round(sum(commission._sum.commissionAmount) + riderCommission(riderPay._sum.deliveryFee, riderPay._sum.amount), 2),
       payoutsNeedingAttention: payoutIssues
     },
     reliability: { serverErrors, serverWarnings },
