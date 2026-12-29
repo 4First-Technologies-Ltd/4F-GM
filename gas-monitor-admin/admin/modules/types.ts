@@ -157,6 +157,8 @@ export interface OrderRow {
   deliveryAddress: string;
   status: OrderStatus;
   supplierName: string | null;
+  /** PAYSTACK or MYIMO. paystackRef and paystackStatus hold that gateway's values. */
+  paymentProvider: string;
   paystackRef: string | null;
   paystackStatus: string | null;
   /** When the order last started waiting in the rider job pool. */

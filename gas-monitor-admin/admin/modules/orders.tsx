@@ -32,6 +32,13 @@ const data = createDataSource<OrderRow>({
   supports: { get: true }
 });
 
+const GATEWAY_NAMES: Record<string, string> = { PAYSTACK: 'Paystack', MYIMO: 'MyIMO Pay' };
+
+/** The gateway the order's payment was started with. Null until a payment exists: the column defaults to PAYSTACK. */
+function gatewayName(o: OrderRow) {
+  return o.paystackRef ? (GATEWAY_NAMES[o.paymentProvider] ?? o.paymentProvider) : null;
+}
+
 /** What was bought and what each line cost. Orders from before carts have no lines: the total less delivery. */
 function itemLines(o: OrderRow) {
   if (o.items?.length) {
@@ -117,14 +124,14 @@ export const ordersModule: ResourceConfig<OrderRow> = {
     {
       key: 'payment',
       header: 'Payment',
-      accessor: (o) => o.paystackStatus,
-      priority: 3,
-      render: (o) =>
-        o.paystackStatus ? (
-          <StatusBadge value={o.paystackStatus.toUpperCase()} />
-        ) : (
-          <span className="adm-muted">—</span>
-        )
+      accessor: (o) => [gatewayName(o), o.paystackStatus].filter(Boolean).join(' ') || null,
+      priority: 2,
+      render: (o) => (
+        <>
+          {o.paystackStatus ? <StatusBadge value={o.paystackStatus.toUpperCase()} /> : <span className="adm-muted">—</span>}
+          {gatewayName(o) && <span className="adm-td-sub">{gatewayName(o)}</span>}
+        </>
+      )
     },
     {
       key: 'createdAt',
@@ -220,10 +227,11 @@ export const ordersModule: ResourceConfig<OrderRow> = {
       {
         title: 'Payment',
         fields: [
-          { key: 'paystackRef', label: 'Paystack reference', accessor: (o) => o.paystackRef, full: true },
+          { key: 'gateway', label: 'Gateway', accessor: gatewayName },
+          { key: 'paystackRef', label: 'Payment reference', accessor: (o) => o.paystackRef, full: true },
           {
             key: 'paystackStatus',
-            label: 'Paystack status',
+            label: 'Payment status',
             accessor: (o) => (o.paystackStatus ? o.paystackStatus.toUpperCase() : null),
             type: 'status'
           }
